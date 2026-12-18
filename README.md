@@ -1,5 +1,24 @@
 # outleap
 
+# KaerisTasaan fork
+
+This repository is a KaerisTasaan fork of [SaladDais/outleap](https://github.com/SaladDais/outleap).
+
+This fork exists to connect an external inventory MCP process to Firestorm over LEAP.
+
+Related forks:
+
+- [KaerisTasaan/phoenix-firestorm](https://github.com/KaerisTasaan/phoenix-firestorm)
+- [KaerisTasaan/outleap](https://github.com/KaerisTasaan/outleap)
+- [KaerisTasaan/fs-build-variables](https://github.com/KaerisTasaan/fs-build-variables)
+- [KaerisTasaan/autobuild](https://github.com/KaerisTasaan/autobuild)
+
+Install Outleap from this fork. Firestorm release `Firestorm_Release_7.2.5.81788` launches `--leap` scripts. This fork supplies the LEAP client, `outleap-agent`, and `firestorm-inventory-mcp`.
+
+Inventory MCP code lives on branch [`change/ui-inventory-mcp-984c`](https://github.com/KaerisTasaan/outleap/tree/change/ui-inventory-mcp-984c). That branch adds typed inventory LEAP wrappers and the stdio MCP server `firestorm-inventory-mcp`.
+
+The upstream Outleap notes follow.
+
 [![codecov](https://codecov.io/gh/SaladDais/outleap/branch/master/graph/badge.svg?token=FWRKJNNJSZ)](https://codecov.io/gh/SaladDais/outleap)
 
 A Python library using asyncio to control a Second Life viewer over the LEAP protocol.
@@ -81,8 +100,7 @@ isn't present, which I don't entirely understand. I can't compile it to check.
 
 ### Does it work in Firestorm?
 
-No, the code to launch LEAP scripts is [commented out](https://vcs.firestormviewer.org/phoenix-firestorm/files/cf85e854/indra/newview/llappviewer.cpp#L1398-1420).
-If you do your own build with those lines uncommented it'll work fine.
+Yes, for Firestorm release `Firestorm_Release_7.2.5.81788`. Current Firestorm source processes `--leap` and calls `LLLeap::create`. Install Outleap from this fork, then launch the viewer with `--leap outleap-agent` or another LEAP script from this fork.
 
 ### Does it work in Alchemy?
 
