@@ -8,14 +8,19 @@ This fork exists to connect an external inventory MCP process to Firestorm over 
 
 Related forks:
 
-- [KaerisTasaan/phoenix-firestorm](https://github.com/KaerisTasaan/phoenix-firestorm)
-- [KaerisTasaan/outleap](https://github.com/KaerisTasaan/outleap)
-- [KaerisTasaan/fs-build-variables](https://github.com/KaerisTasaan/fs-build-variables)
-- [KaerisTasaan/autobuild](https://github.com/KaerisTasaan/autobuild)
+- [KaerisTasaan/phoenix-firestorm `fork`](https://github.com/KaerisTasaan/phoenix-firestorm/tree/fork)
+- [KaerisTasaan/outleap `fork`](https://github.com/KaerisTasaan/outleap/tree/fork)
+- [KaerisTasaan/fs-build-variables `fork`](https://github.com/KaerisTasaan/fs-build-variables/tree/fork)
+- [KaerisTasaan/autobuild `fork`](https://github.com/KaerisTasaan/autobuild/tree/fork)
 
 Install Outleap from this fork. Firestorm release `Firestorm_Release_7.2.5.81788` launches `--leap` scripts. This fork supplies the LEAP client, `outleap-agent`, and `firestorm-inventory-mcp`.
 
-This branch adds typed inventory LEAP wrappers and the stdio MCP server `firestorm-inventory-mcp`.
+## Branch design
+
+- `master` is the original Outleap line.
+- `fork` holds all KaerisTasaan work.
+
+This `fork` branch adds typed inventory LEAP wrappers and the stdio MCP server `firestorm-inventory-mcp`.
 
 The upstream Outleap notes follow.
 
