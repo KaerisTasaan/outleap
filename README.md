@@ -21,7 +21,6 @@ Install Outleap from this fork. Firestorm release `Firestorm_Release_7.2.5.81788
 - `fork` holds all KaerisTasaan work.
 
 This `fork` branch adds typed inventory LEAP wrappers and the stdio MCP server `firestorm-inventory-mcp`.
-That server also exposes `session.login`, `session.apply_defaults`, and `inventory.open_panel`.
 
 The upstream Outleap notes follow.
 
