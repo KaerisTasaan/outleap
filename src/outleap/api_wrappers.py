@@ -549,6 +549,10 @@ class LLAgentAPI(LEAPAPIWrapper):
             params["position"] = list(position)
         self._client.void_command(self._pump_name, "requestTouch", params)
 
+    def apply_session_defaults(self) -> Awaitable[Dict]:
+        """Set Autorespond and Unavailable on and return both live values."""
+        return _response_handler(self._client.command(self._pump_name, "applySessionDefaults", {}))
+
 
 class LLFloaterRegAPI(LEAPAPIWrapper):
     PUMP_NAME = "LLFloaterReg"
@@ -714,6 +718,10 @@ class LLAppViewerAPI(LEAPAPIWrapper):
     def force_quit(self):
         self._client.void_command(self._pump_name, "forceQuit")
 
+    def user_quit(self) -> Awaitable[Dict]:
+        """Ask the viewer to quit through the File.Quit path."""
+        return _response_handler(self._client.command(self._pump_name, "userQuit", {}))
+
 
 class LLTeleportHandlerAPI(LEAPAPIWrapper):
     PUMP_NAME = "LLTeleportHandler"
@@ -849,9 +857,7 @@ class LLInventoryAPI(LEAPAPIWrapper):
         """Return the bounded state and visible rows of the active inventory panel."""
         if not 1 <= max_rows <= self.MAX_UI_STATE_ROWS:
             raise ValueError(f"max_rows must be between 1 and {self.MAX_UI_STATE_ROWS}")
-        return _response_handler(
-            self._client.command(self._pump_name, "getUIState", {"max_rows": max_rows})
-        )
+        return _response_handler(self._client.command(self._pump_name, "getUIState", {"max_rows": max_rows}))
 
     def expand_folder(self, folder_id: uuid.UUID) -> Awaitable[Dict]:
         """Expand a folder in the active inventory panel."""
@@ -865,23 +871,45 @@ class LLInventoryAPI(LEAPAPIWrapper):
             self._client.command(self._pump_name, "collapseFolder", {"folder_id": folder_id})
         )
 
-    def select_object(self, object_id: uuid.UUID) -> Awaitable[Dict]:
-        """Select an inventory object in the active inventory panel."""
+    def select_objects(self, object_ids: Sequence[uuid.UUID]) -> Awaitable[Dict]:
+        """Replace the active inventory panel selection."""
         return _response_handler(
-            self._client.command(self._pump_name, "selectObject", {"object_id": object_id})
+            self._client.command(self._pump_name, "selectObjects", {"object_ids": list(object_ids)})
+        )
+
+    def add_to_selection(self, object_ids: Sequence[uuid.UUID]) -> Awaitable[Dict]:
+        """Add objects to the active inventory panel selection."""
+        return _response_handler(
+            self._client.command(self._pump_name, "addToSelection", {"object_ids": list(object_ids)})
+        )
+
+    def remove_from_selection(self, object_ids: Sequence[uuid.UUID]) -> Awaitable[Dict]:
+        """Remove objects from the active inventory panel selection."""
+        return _response_handler(
+            self._client.command(self._pump_name, "removeFromSelection", {"object_ids": list(object_ids)})
         )
 
     def set_filter(self, filter_text: str) -> Awaitable[Dict]:
         """Set the active inventory panel filter text."""
-        return _response_handler(
-            self._client.command(self._pump_name, "setFilter", {"filter": filter_text})
-        )
+        return _response_handler(self._client.command(self._pump_name, "setFilter", {"filter": filter_text}))
 
-    def set_sort(self, sort_order: int) -> Awaitable[Dict]:
-        """Set the active inventory panel sort order."""
-        return _response_handler(
-            self._client.command(self._pump_name, "setSort", {"sort_order": sort_order})
-        )
+    def set_sort(
+        self,
+        /,
+        *,
+        sort_by: Optional[str] = None,
+        folders_always_by_name: Optional[bool] = None,
+        system_folders_to_top: Optional[bool] = None,
+    ) -> Awaitable[Dict]:
+        """Set desired inventory panel sort values."""
+        payload: Dict = {}
+        if sort_by is not None:
+            payload["sort_by"] = sort_by
+        if folders_always_by_name is not None:
+            payload["folders_always_by_name"] = folders_always_by_name
+        if system_folders_to_top is not None:
+            payload["system_folders_to_top"] = system_folders_to_top
+        return _response_handler(self._client.command(self._pump_name, "setSort", payload))
 
     def set_view_mode(self, view_mode: str) -> Awaitable[Dict]:
         """Set the active inventory panel view mode."""
@@ -889,16 +917,93 @@ class LLInventoryAPI(LEAPAPIWrapper):
             self._client.command(self._pump_name, "setViewMode", {"view_mode": view_mode})
         )
 
-    def get_context_actions(self, object_id: uuid.UUID) -> Awaitable[Dict]:
-        """Return context action availability for an inventory object."""
+    def get_context_actions(self) -> Awaitable[Dict]:
+        """Return the live context menu for the current inventory selection."""
+        return _response_handler(self._client.command(self._pump_name, "getContextActions", {}))
+
+    def invoke_context_action(self, action_id: str, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
+        """Run one inventory context action by its stable ID."""
+        payload: Dict = {"action_id": action_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _response_handler(self._client.command(self._pump_name, "invokeContextAction", payload))
+
+    def continue_action(
+        self, continuation_id: uuid.UUID, arguments: Optional[Dict] = None
+    ) -> Awaitable[Dict]:
+        """Continue an inventory action that returned awaiting_input."""
+        payload: Dict = {"continuation_id": continuation_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _response_handler(self._client.command(self._pump_name, "continueAction", payload))
+
+    def rename_object(self, object_id: uuid.UUID, name: str) -> Awaitable[Dict]:
+        """Rename an inventory object through the active inventory panel."""
         return _response_handler(
-            self._client.command(self._pump_name, "getContextActions", {"object_id": object_id})
+            self._client.command(self._pump_name, "renameObject", {"object_id": object_id, "name": name})
         )
+
+    def create_folder(self, name: str, parent_id: Optional[uuid.UUID] = None) -> Awaitable[Dict]:
+        """Create a child folder on the selected parent, or on parent_id when given."""
+        payload: Dict = {"name": name}
+        if parent_id is not None:
+            payload["parent_id"] = parent_id
+        return _response_handler(self._client.command(self._pump_name, "createFolder", payload))
+
+    def move_objects(self, folder_id: uuid.UUID) -> Awaitable[Dict]:
+        """Move the bound inventory selection into folder_id."""
+        return _response_handler(
+            self._client.command(self._pump_name, "moveObjects", {"folder_id": folder_id})
+        )
+
+    def delete_selection(self) -> Awaitable[Dict]:
+        """Run Delete on the current inventory selection."""
+        return _response_handler(self._client.command(self._pump_name, "deleteSelection", {}))
+
+    def open_panel(self) -> Awaitable[Dict]:
+        """Open the inventory floater."""
+        return _response_handler(self._client.command(self._pump_name, "openPanel", {}))
 
     def resolve_link(self, object_id: uuid.UUID) -> Awaitable[Dict]:
         """Resolve an inventory link without changing viewer state."""
         return _response_handler(
             self._client.command(self._pump_name, "resolveLink", {"object_id": object_id})
+        )
+
+
+class LLPanelLoginAPI(LEAPAPIWrapper):
+    PUMP_NAME = "LLPanelLogin"
+
+    def click_connect(self) -> Awaitable[Dict]:
+        """Start login through the public reply-bearing connect entry."""
+        return _response_handler(self._client.command(self._pump_name, "clickConnect", {}))
+
+
+class LLStartUpAPI(LEAPAPIWrapper):
+    PUMP_NAME = "LLStartUp"
+
+    def post_startup_state(self) -> Awaitable[Dict]:
+        """Refresh StartupState and return the viewer reply."""
+        return _response_handler(self._client.command(self._pump_name, "postStartupState", {}))
+
+
+class LLNotificationsAPI(LEAPAPIWrapper):
+    PUMP_NAME = "LLNotifications"
+
+    def list_channel_notifications(self, channel: str = "Visible") -> Awaitable[Dict]:
+        """List notifications on one channel. The viewer exposes listChannelNotifications."""
+        return _response_handler(
+            self._client.command(self._pump_name, "listChannelNotifications", {"channel": channel})
+        )
+
+    def respond_with_reply(self, notification_id: uuid.UUID, response: Dict) -> Awaitable[Dict]:
+        """Respond to a notification and wait for the viewer reply."""
+        return _response_handler(
+            self._client.command(
+                self._pump_name,
+                "respondWithReply",
+                {"uuid": notification_id, "response": response},
+            )
         )
 
 
@@ -941,6 +1046,9 @@ __all__ = [
     "LLTeleportHandlerAPI",
     "LLAppearanceAPI",
     "LLInventoryAPI",
+    "LLPanelLoginAPI",
+    "LLStartUpAPI",
+    "LLNotificationsAPI",
     "LLStatsAPI",
     "LLMediaAPI",
     "LEAPAPIWrapper",
