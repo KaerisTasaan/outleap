@@ -18,13 +18,18 @@ from outleap.utils import connect_stdin_stdout
 
 
 async def _forward_stream(src_reader: asyncio.StreamReader, dst_writer: asyncio.StreamWriter):
-    while not src_reader.at_eof() and not dst_writer.is_closing():
-        dst_writer.write(await src_reader.read(0xFF00))
-        await dst_writer.drain()
+    try:
+        while not src_reader.at_eof() and not dst_writer.is_closing():
+            data = await src_reader.read(0xFF00)
+            if not data:
+                return
+            dst_writer.write(data)
+            await dst_writer.drain()
+    except (ConnectionResetError, BrokenPipeError, asyncio.IncompleteReadError):
+        return
 
 
 async def amain():
-    serv_reader, serv_writer = await asyncio.open_connection("127.0.0.1", 9063, limit=10_000_000)
     stdio_reader, stdio_writer = await connect_stdin_stdout()
 
     # Enrich the LEAP handshake with our parent's process ID so
@@ -34,18 +39,36 @@ async def amain():
     handshake["data"]["process_id"] = os.getppid()
     handshake["data"]["args"] = sys.argv[1:]
 
-    # Forward along the modified handshake
-    serv_protocol = LEAPProtocol(serv_reader, serv_writer)
-    serv_protocol.write_message(handshake["pump"], handshake["data"])
-    await serv_protocol.drain()
+    while True:
+        try:
+            serv_reader, serv_writer = await asyncio.open_connection(
+                "127.0.0.1", 9063, limit=10_000_000
+            )
+        except OSError:
+            await asyncio.sleep(0.5)
+            continue
 
-    # Proxy STDIO<->TCP forever
-    try:
-        agent_to_serv_fut = asyncio.create_task(_forward_stream(stdio_reader, serv_writer))
-        serv_to_agent_fut = asyncio.create_task(_forward_stream(serv_reader, stdio_writer))
-        await asyncio.gather(agent_to_serv_fut, serv_to_agent_fut)
-    except asyncio.CancelledError:
-        pass
+        # Forward along the modified handshake
+        serv_protocol = LEAPProtocol(serv_reader, serv_writer)
+        serv_protocol.write_message(handshake["pump"], handshake["data"])
+        await serv_protocol.drain()
+
+        # Proxy STDIO<->TCP until the MCP socket drops, then reconnect.
+        try:
+            agent_to_serv_fut = asyncio.create_task(_forward_stream(stdio_reader, serv_writer))
+            serv_to_agent_fut = asyncio.create_task(_forward_stream(serv_reader, stdio_writer))
+            done, pending = await asyncio.wait(
+                {agent_to_serv_fut, serv_to_agent_fut},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            if stdio_reader.at_eof():
+                return
+        except asyncio.CancelledError:
+            return
+        serv_writer.close()
+        await asyncio.sleep(0.5)
 
 
 def agent_main():

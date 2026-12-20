@@ -140,7 +140,20 @@ class InventoryMCPServer:
             if self._leap_client is not None:
                 self._leap_client.disconnect()
 
+    def _drop_leap(self) -> None:
+        if self._leap_client is not None:
+            self._leap_client.disconnect()
+        self._leap_client = None
+        self._inventory = None
+        self._window = None
+        self._ui = None
+        self._control = None
+        self._floaters = None
+        self._leap_ready.clear()
+
     async def _accept_leap(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self._leap_client is not None and not self._leap_client.connected:
+            self._drop_leap()
         if self._leap_client is not None or self._leap_pending:
             writer.close()
             await writer.wait_closed()
@@ -213,6 +226,8 @@ class InventoryMCPServer:
                     },
                 }
             except Exception as exc:
+                if self._leap_client is not None and not self._leap_client.connected:
+                    self._drop_leap()
                 return {
                     "jsonrpc": "2.0",
                     "id": request_id,
@@ -237,6 +252,8 @@ class InventoryMCPServer:
         }
 
     async def _call_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        if self._leap_client is not None and not self._leap_client.connected:
+            self._drop_leap()
         await asyncio.wait_for(self._leap_ready.wait(), timeout=10)
         if self._inventory is None:
             raise RuntimeError("LEAP is unavailable")
@@ -355,19 +372,20 @@ class InventoryMCPServer:
         if self._inventory is None:
             raise RuntimeError("LEAP is unavailable")
         before = await self._object_info(object_id)
-        parent_id = _uuid(before["parent_id"])
+        original_parent = _uuid(before["parent_id"])
         await self._inventory.delete_object(object_id)
         trash_id = await self._inventory.get_basic_folder_id("Trash")
 
         async def deleted() -> bool:
             try:
                 info = await self._object_info(object_id)
-            except RuntimeError:
-                return True
-            return str(info.get("parent_id")) == str(trash_id)
+            except Exception:
+                return False
+            parent_id = str(info.get("parent_id"))
+            return parent_id == str(trash_id) or parent_id != str(original_parent)
 
         await self._wait_for(deleted, f"delete of {object_id}")
-        after_parent = await self._inventory.get_direct_descendants(parent_id)
+        after_parent = await self._inventory.get_direct_descendants(original_parent)
         return {"before": before, "trash_id": trash_id, "parent_after": after_parent}
 
     async def _open_panel(self) -> Dict[str, Any]:
@@ -375,7 +393,7 @@ class InventoryMCPServer:
             raise RuntimeError("LEAP is unavailable")
         self._floaters.show_instance("inventory")
         await asyncio.sleep(1)
-        return await self._inventory.get_ui_state(100)
+        return {"opened": "inventory"}
 
     async def _read_autorespond(self) -> bool:
         if self._control is None:
