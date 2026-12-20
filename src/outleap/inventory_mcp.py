@@ -68,6 +68,7 @@ class InventoryMCPServer:
         self._leap_ready = asyncio.Event()
         self._inventory: Optional[LLInventoryAPI] = None
         self._leap_client: Optional[LEAPClient] = None
+        self._leap_pending = False
 
     async def start(self) -> None:
         server = await asyncio.start_server(self._accept_leap, self._leap_host, self._leap_port)
@@ -80,13 +81,32 @@ class InventoryMCPServer:
                 self._leap_client.disconnect()
 
     async def _accept_leap(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if self._leap_client is not None:
+        if self._leap_client is not None or self._leap_pending:
             writer.close()
             await writer.wait_closed()
             return
-        self._leap_client = LEAPClient(LEAPProtocol(reader, writer))
-        await self._leap_client.connect()
-        self._inventory = LLInventoryAPI(self._leap_client)
+        try:
+            first = await asyncio.wait_for(reader.read(1), timeout=30)
+        except Exception:
+            writer.close()
+            await writer.wait_closed()
+            return
+        # A LEAP frame starts with a decimal length. Drop HTTP and TLS probes.
+        if not first or not first.isdigit():
+            writer.close()
+            await writer.wait_closed()
+            return
+        self._leap_pending = True
+        client = LEAPClient(LEAPProtocol(_PrefixReader(reader, first), writer))
+        try:
+            await client.connect()
+        except Exception:
+            self._leap_pending = False
+            writer.close()
+            await writer.wait_closed()
+            return
+        self._leap_client = client
+        self._inventory = LLInventoryAPI(client)
         self._leap_ready.set()
 
     async def _serve_mcp(self) -> None:
@@ -161,6 +181,46 @@ class InventoryMCPServer:
         if name not in calls:
             raise ValueError(f"Unknown inventory tool: {name}")
         return await calls[name]()
+
+
+class _PrefixReader:
+    """Replay one peeked byte before the rest of a StreamReader."""
+
+    def __init__(self, reader: asyncio.StreamReader, prefix: bytes):
+        self._reader = reader
+        self._prefix = prefix
+
+    def at_eof(self) -> bool:
+        return not self._prefix and self._reader.at_eof()
+
+    async def read(self, n: int = -1) -> bytes:
+        if not self._prefix:
+            return await self._reader.read(n)
+        if n < 0:
+            data = self._prefix + await self._reader.read()
+            self._prefix = b""
+            return data
+        take = self._prefix[:n]
+        self._prefix = self._prefix[n:]
+        if len(take) < n:
+            take += await self._reader.read(n - len(take))
+        return take
+
+    async def readexactly(self, n: int) -> bytes:
+        data = await self.read(n)
+        if len(data) < n:
+            raise asyncio.IncompleteReadError(data, n)
+        return data
+
+    async def readuntil(self, separator: bytes = b"\n") -> bytes:
+        buf = bytearray()
+        while True:
+            chunk = await self.read(1)
+            if not chunk:
+                raise asyncio.IncompleteReadError(bytes(buf), None)
+            buf += chunk
+            if buf.endswith(separator):
+                return bytes(buf)
 
 
 def _read_frame(stream: Any) -> Optional[Dict[str, Any]]:
