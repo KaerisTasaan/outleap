@@ -12,7 +12,7 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         tools = await server._handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 
         self.assertEqual("firestorm-inventory", initialize["result"]["serverInfo"]["name"])
-        self.assertEqual(9, len(tools["result"]["tools"]))
+        self.assertEqual(12, len(tools["result"]["tools"]))
 
     def test_frame_round_trip(self):
         stream = io.BytesIO()
