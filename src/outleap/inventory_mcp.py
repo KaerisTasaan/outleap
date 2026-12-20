@@ -9,7 +9,13 @@ import sys
 import uuid
 from typing import Any, Awaitable, Callable, Dict, Optional
 
-from .api_wrappers import LLInventoryAPI
+from .api_wrappers import (
+    LLFloaterRegAPI,
+    LLInventoryAPI,
+    LLUIAPI,
+    LLViewerControlAPI,
+    LLWindowAPI,
+)
 from .client import LEAPClient
 from .protocol import LEAPProtocol
 
@@ -54,6 +60,18 @@ TOOLS = {
         "description": "Resolve an inventory link without changing viewer state.",
         "inputSchema": {"type": "object", "required": ["object_id"]},
     },
+    "inventory.open_panel": {
+        "description": "Open the inventory floater.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "session.login": {
+        "description": "Click the Firestorm Log In button.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "session.apply_defaults": {
+        "description": "Turn on Autorespond and Unavailable.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 }
 
 
@@ -67,7 +85,13 @@ class InventoryMCPServer:
         self._leap_port = leap_port
         self._leap_ready = asyncio.Event()
         self._inventory: Optional[LLInventoryAPI] = None
+        self._window: Optional[LLWindowAPI] = None
+        self._ui: Optional[LLUIAPI] = None
+        self._control: Optional[LLViewerControlAPI] = None
+        self._floaters: Optional[LLFloaterRegAPI] = None
         self._leap_client: Optional[LEAPClient] = None
+        self._leap_pending = False
+        self._unavailable_on = False
 
     async def start(self) -> None:
         server = await asyncio.start_server(self._accept_leap, self._leap_host, self._leap_port)
@@ -80,13 +104,36 @@ class InventoryMCPServer:
                 self._leap_client.disconnect()
 
     async def _accept_leap(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if self._leap_client is not None:
+        if self._leap_client is not None or self._leap_pending:
             writer.close()
             await writer.wait_closed()
             return
-        self._leap_client = LEAPClient(LEAPProtocol(reader, writer))
-        await self._leap_client.connect()
-        self._inventory = LLInventoryAPI(self._leap_client)
+        try:
+            first = await asyncio.wait_for(reader.read(1), timeout=30)
+        except Exception:
+            writer.close()
+            await writer.wait_closed()
+            return
+        # A LEAP frame starts with a decimal length. Drop HTTP and TLS probes.
+        if not first or not first.isdigit():
+            writer.close()
+            await writer.wait_closed()
+            return
+        self._leap_pending = True
+        client = LEAPClient(LEAPProtocol(_PrefixReader(reader, first), writer))
+        try:
+            await client.connect()
+        except Exception:
+            self._leap_pending = False
+            writer.close()
+            await writer.wait_closed()
+            return
+        self._leap_client = client
+        self._inventory = LLInventoryAPI(client)
+        self._window = LLWindowAPI(client)
+        self._ui = LLUIAPI(client)
+        self._control = LLViewerControlAPI(client)
+        self._floaters = LLFloaterRegAPI(client)
         self._leap_ready.set()
 
     async def _serve_mcp(self) -> None:
@@ -137,6 +184,15 @@ class InventoryMCPServer:
                         "content": [{"type": "text", "text": str(exc)}],
                     },
                 }
+            except asyncio.CancelledError:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {
+                        "isError": True,
+                        "content": [{"type": "text", "text": "LEAP call cancelled"}],
+                    },
+                }
         return {
             "jsonrpc": "2.0",
             "id": request_id,
@@ -157,10 +213,95 @@ class InventoryMCPServer:
             "inventory.set_view_mode": lambda: self._inventory.set_view_mode(args["view_mode"]),
             "inventory.get_context_actions": lambda: self._inventory.get_context_actions(_uuid(args["object_id"])),
             "inventory.resolve_link": lambda: self._inventory.resolve_link(_uuid(args["object_id"])),
+            "inventory.open_panel": self._open_panel,
+            "session.login": self._login,
+            "session.apply_defaults": self._apply_defaults,
         }
         if name not in calls:
             raise ValueError(f"Unknown inventory tool: {name}")
-        return await calls[name]()
+        return await asyncio.wait_for(calls[name](), timeout=20)
+
+    async def _login(self) -> Dict[str, Any]:
+        if self._window is None:
+            raise RuntimeError("LEAP is unavailable")
+        # A full getPaths walk of the login UI can drop the LEAP link.
+        # //name uses LLUI recurse, so this finds connect_btn without that walk.
+        path = "//connect_btn"
+        info = await self._window.get_info(path)
+        if info.get("error"):
+            raise RuntimeError("Login button is absent")
+        await self._window.mouse_click(path=path, button="LEFT")
+        return {"clicked": path, "name": info.get("name", "connect_btn")}
+
+    async def _open_panel(self) -> Dict[str, Any]:
+        if self._floaters is None or self._inventory is None:
+            raise RuntimeError("LEAP is unavailable")
+        self._floaters.show_instance("inventory")
+        await asyncio.sleep(1)
+        return await self._inventory.get_ui_state(100)
+
+    async def _read_autorespond(self) -> bool:
+        if self._control is None:
+            raise RuntimeError("LEAP is unavailable")
+        reply = await self._control.get("PerAccount", "FSAutorespondMode")
+        value = reply.get("value", reply) if isinstance(reply, dict) else reply
+        if isinstance(value, dict) and "value" in value:
+            value = value["value"]
+        return bool(value)
+
+    async def _apply_defaults(self) -> Dict[str, Any]:
+        if self._ui is None:
+            raise RuntimeError("LEAP is unavailable")
+        autorespond = await self._read_autorespond()
+        if not autorespond:
+            self._ui.call("World.SetAutorespond")
+            await asyncio.sleep(0.4)
+            autorespond = await self._read_autorespond()
+        if not self._unavailable_on:
+            self._ui.call("World.SetDoNotDisturb")
+            self._unavailable_on = True
+            await asyncio.sleep(0.4)
+        return {"autorespond": autorespond, "unavailable": self._unavailable_on}
+
+
+class _PrefixReader:
+    """Replay one peeked byte before the rest of a StreamReader."""
+
+    def __init__(self, reader: asyncio.StreamReader, prefix: bytes):
+        self._reader = reader
+        self._prefix = prefix
+
+    def at_eof(self) -> bool:
+        return not self._prefix and self._reader.at_eof()
+
+    async def read(self, n: int = -1) -> bytes:
+        if not self._prefix:
+            return await self._reader.read(n)
+        if n < 0:
+            data = self._prefix + await self._reader.read()
+            self._prefix = b""
+            return data
+        take = self._prefix[:n]
+        self._prefix = self._prefix[n:]
+        if len(take) < n:
+            take += await self._reader.read(n - len(take))
+        return take
+
+    async def readexactly(self, n: int) -> bytes:
+        data = await self.read(n)
+        if len(data) < n:
+            raise asyncio.IncompleteReadError(data, n)
+        return data
+
+    async def readuntil(self, separator: bytes = b"\n") -> bytes:
+        buf = bytearray()
+        while True:
+            chunk = await self.read(1)
+            if not chunk:
+                raise asyncio.IncompleteReadError(bytes(buf), None)
+            buf += chunk
+            if buf.endswith(separator):
+                return bytes(buf)
 
 
 def _read_frame(stream: Any) -> Optional[Dict[str, Any]]:
