@@ -22,6 +22,25 @@ Install Outleap from this fork. Firestorm release `Firestorm_Release_7.2.5.81788
 
 This `fork` branch adds typed inventory LEAP wrappers and the stdio MCP server `firestorm-inventory-mcp`.
 
+## Inventory MCP
+
+`firestorm-inventory-mcp` speaks newline-delimited UTF-8 JSON-RPC on stdio. Each message is one JSON object and one newline. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process.
+
+Start order:
+
+1. Start `firestorm-inventory-mcp`. It listens on TCP `9063`.
+2. Start Firestorm with `--leap outleap-agent`. The stock agent dials `127.0.0.1:9063` once.
+
+If Firestorm starts before MCP listens, that viewer run has no LEAP session.
+
+Lifetime:
+
+- Close Firestorm while MCP stays up. MCP clears the client slot and keeps listen. The next Firestorm run can connect.
+- Close MCP while Firestorm stays up. The stock agent does not dial again. Start Firestorm again after MCP listens.
+- One Firestorm run and one MCP listen form one LEAP session.
+
+Each MCP tool calls one Outleap wrapper and returns the viewer reply.
+
 The upstream Outleap notes follow.
 
 [![codecov](https://codecov.io/gh/SaladDais/outleap/branch/master/graph/badge.svg?token=FWRKJNNJSZ)](https://codecov.io/gh/SaladDais/outleap)
