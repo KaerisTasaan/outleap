@@ -1,4 +1,4 @@
-"""Small external MCP server for Firestorm's read-only inventory surface."""
+"""Small external MCP server for Firestorm's inventory surface."""
 
 from __future__ import annotations
 
@@ -58,6 +58,43 @@ TOOLS = {
     },
     "inventory.resolve_link": {
         "description": "Resolve an inventory link without changing viewer state.",
+        "inputSchema": {"type": "object", "required": ["object_id"]},
+    },
+    "inventory.get_items_info": {
+        "description": "Return inventory objects by UUID.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["item_ids"],
+            "properties": {"item_ids": {"type": "array", "items": {"type": "string"}}},
+        },
+    },
+    "inventory.get_direct_descendants": {
+        "description": "Return the direct children of one inventory folder.",
+        "inputSchema": {"type": "object", "required": ["folder_id"]},
+    },
+    "inventory.rename_object": {
+        "description": "Rename an inventory object through the inventory panel.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["object_id", "name"],
+        },
+    },
+    "inventory.create_folder": {
+        "description": "Create a child folder through the inventory panel.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["parent_id", "name"],
+        },
+    },
+    "inventory.move_object": {
+        "description": "Move an inventory object into a folder through the inventory panel.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["object_id", "folder_id"],
+        },
+    },
+    "inventory.delete_object": {
+        "description": "Move an empty inventory folder to Trash through the inventory panel.",
         "inputSchema": {"type": "object", "required": ["object_id"]},
     },
     "inventory.open_panel": {
@@ -213,13 +250,29 @@ class InventoryMCPServer:
             "inventory.set_view_mode": lambda: self._inventory.set_view_mode(args["view_mode"]),
             "inventory.get_context_actions": lambda: self._inventory.get_context_actions(_uuid(args["object_id"])),
             "inventory.resolve_link": lambda: self._inventory.resolve_link(_uuid(args["object_id"])),
+            "inventory.get_items_info": lambda: self._inventory.get_items_info(
+                [_uuid(item_id) for item_id in args["item_ids"]]
+            ),
+            "inventory.get_direct_descendants": lambda: self._inventory.get_direct_descendants(
+                _uuid(args["folder_id"])
+            ),
+            "inventory.rename_object": lambda: self._rename_object(
+                _uuid(args["object_id"]), str(args["name"])
+            ),
+            "inventory.create_folder": lambda: self._create_folder(
+                _uuid(args["parent_id"]), str(args["name"])
+            ),
+            "inventory.move_object": lambda: self._move_object(
+                _uuid(args["object_id"]), _uuid(args["folder_id"])
+            ),
+            "inventory.delete_object": lambda: self._delete_object(_uuid(args["object_id"])),
             "inventory.open_panel": self._open_panel,
             "session.login": self._login,
             "session.apply_defaults": self._apply_defaults,
         }
         if name not in calls:
             raise ValueError(f"Unknown inventory tool: {name}")
-        return await asyncio.wait_for(calls[name](), timeout=20)
+        return await asyncio.wait_for(calls[name](), timeout=40)
 
     async def _login(self) -> Dict[str, Any]:
         if self._window is None:
@@ -232,6 +285,90 @@ class InventoryMCPServer:
             raise RuntimeError("Login button is absent")
         await self._window.mouse_click(path=path, button="LEFT")
         return {"clicked": path, "name": info.get("name", "connect_btn")}
+
+    async def _object_info(self, object_id: uuid.UUID) -> Dict[str, Any]:
+        if self._inventory is None:
+            raise RuntimeError("LEAP is unavailable")
+        reply = await self._inventory.get_items_info([object_id])
+        key = str(object_id)
+        for group in ("categories", "items"):
+            found = reply.get(group, {}).get(key)
+            if found:
+                return found
+        raise RuntimeError(f"Inventory object {object_id} was not found")
+
+    async def _wait_for(self, predicate: Callable[[], Awaitable[bool]], label: str) -> None:
+        for _ in range(30):
+            if await predicate():
+                return
+            await asyncio.sleep(0.4)
+        raise RuntimeError(f"Timed out waiting for {label}")
+
+    async def _rename_object(self, object_id: uuid.UUID, name: str) -> Dict[str, Any]:
+        if self._inventory is None:
+            raise RuntimeError("LEAP is unavailable")
+        before = await self._object_info(object_id)
+        await self._inventory.rename_object(object_id, name)
+
+        async def renamed() -> bool:
+            return (await self._object_info(object_id)).get("name") == name
+
+        await self._wait_for(renamed, f"rename of {object_id}")
+        after = await self._object_info(object_id)
+        return {"before": before, "after": after}
+
+    async def _create_folder(self, parent_id: uuid.UUID, name: str) -> Dict[str, Any]:
+        if self._inventory is None:
+            raise RuntimeError("LEAP is unavailable")
+        before = await self._inventory.get_direct_descendants(parent_id)
+        await self._inventory.create_folder(parent_id, name)
+
+        created: Dict[str, Any] = {}
+
+        async def appeared() -> bool:
+            nonlocal created
+            children = await self._inventory.get_direct_descendants(parent_id)
+            for child in children.get("categories", {}).values():
+                if child.get("name") == name:
+                    created = child
+                    return True
+            return False
+
+        await self._wait_for(appeared, f"folder {name}")
+        after = await self._inventory.get_direct_descendants(parent_id)
+        return {"before": before, "created": created, "after": after}
+
+    async def _move_object(self, object_id: uuid.UUID, folder_id: uuid.UUID) -> Dict[str, Any]:
+        if self._inventory is None:
+            raise RuntimeError("LEAP is unavailable")
+        before = await self._object_info(object_id)
+        await self._inventory.move_object(object_id, folder_id)
+
+        async def moved() -> bool:
+            return str((await self._object_info(object_id)).get("parent_id")) == str(folder_id)
+
+        await self._wait_for(moved, f"move of {object_id}")
+        after = await self._object_info(object_id)
+        return {"before": before, "after": after}
+
+    async def _delete_object(self, object_id: uuid.UUID) -> Dict[str, Any]:
+        if self._inventory is None:
+            raise RuntimeError("LEAP is unavailable")
+        before = await self._object_info(object_id)
+        parent_id = _uuid(before["parent_id"])
+        await self._inventory.delete_object(object_id)
+        trash_id = await self._inventory.get_basic_folder_id("Trash")
+
+        async def deleted() -> bool:
+            try:
+                info = await self._object_info(object_id)
+            except RuntimeError:
+                return True
+            return str(info.get("parent_id")) == str(trash_id)
+
+        await self._wait_for(deleted, f"delete of {object_id}")
+        after_parent = await self._inventory.get_direct_descendants(parent_id)
+        return {"before": before, "trash_id": trash_id, "parent_after": after_parent}
 
     async def _open_panel(self) -> Dict[str, Any]:
         if self._floaters is None or self._inventory is None:

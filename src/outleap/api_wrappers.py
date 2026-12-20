@@ -901,6 +901,38 @@ class LLInventoryAPI(LEAPAPIWrapper):
             self._client.command(self._pump_name, "resolveLink", {"object_id": object_id})
         )
 
+    def rename_object(self, object_id: uuid.UUID, name: str) -> Awaitable[Dict]:
+        """Rename an inventory object through the active inventory panel."""
+        return _response_handler(
+            self._client.command(
+                self._pump_name, "renameObject", {"object_id": object_id, "name": name}
+            )
+        )
+
+    def create_folder(self, parent_id: uuid.UUID, name: str) -> Awaitable[Dict]:
+        """Create a child folder through the active inventory panel."""
+        return _response_handler(
+            self._client.command(
+                self._pump_name, "createFolder", {"parent_id": parent_id, "name": name}
+            )
+        )
+
+    def move_object(self, object_id: uuid.UUID, folder_id: uuid.UUID) -> Awaitable[Dict]:
+        """Move an inventory object into a folder through the active inventory panel."""
+        return _response_handler(
+            self._client.command(
+                self._pump_name,
+                "moveObject",
+                {"object_id": object_id, "folder_id": folder_id},
+            )
+        )
+
+    def delete_object(self, object_id: uuid.UUID) -> Awaitable[Dict]:
+        """Move an empty inventory folder to Trash through the active inventory panel."""
+        return _response_handler(
+            self._client.command(self._pump_name, "deleteObject", {"object_id": object_id})
+        )
+
 
 class LLStatsAPI(LEAPAPIWrapper):
     PUMP_NAME = "LLStats"
