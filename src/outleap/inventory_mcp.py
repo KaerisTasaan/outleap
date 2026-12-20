@@ -131,7 +131,9 @@ class InventoryMCPServer:
         self._unavailable_on = False
 
     async def start(self) -> None:
-        server = await asyncio.start_server(self._accept_leap, self._leap_host, self._leap_port)
+        server = await asyncio.start_server(
+            self._accept_leap, self._leap_host, self._leap_port, limit=10_000_000
+        )
         try:
             await self._serve_mcp()
         finally:
@@ -149,6 +151,7 @@ class InventoryMCPServer:
         self._ui = None
         self._control = None
         self._floaters = None
+        self._leap_pending = False
         self._leap_ready.clear()
 
     async def _accept_leap(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -184,6 +187,7 @@ class InventoryMCPServer:
         self._ui = LLUIAPI(client)
         self._control = LLViewerControlAPI(client)
         self._floaters = LLFloaterRegAPI(client)
+        self._leap_pending = False
         self._leap_ready.set()
 
     async def _serve_mcp(self) -> None:
@@ -374,15 +378,14 @@ class InventoryMCPServer:
         before = await self._object_info(object_id)
         original_parent = _uuid(before["parent_id"])
         await self._inventory.delete_object(object_id)
-        trash_id = await self._inventory.get_basic_folder_id("Trash")
+        trash_id = await self._inventory.get_basic_folder_id("trash")
 
         async def deleted() -> bool:
             try:
                 info = await self._object_info(object_id)
             except Exception:
                 return False
-            parent_id = str(info.get("parent_id"))
-            return parent_id == str(trash_id) or parent_id != str(original_parent)
+            return str(info.get("parent_id")) == str(trash_id)
 
         await self._wait_for(deleted, f"delete of {object_id}")
         after_parent = await self._inventory.get_direct_descendants(original_parent)
@@ -443,10 +446,13 @@ class _PrefixReader:
         return take
 
     async def readexactly(self, n: int) -> bytes:
-        data = await self.read(n)
-        if len(data) < n:
-            raise asyncio.IncompleteReadError(data, n)
-        return data
+        chunks = bytearray()
+        while len(chunks) < n:
+            chunk = await self.read(n - len(chunks))
+            if not chunk:
+                raise asyncio.IncompleteReadError(bytes(chunks), n)
+            chunks.extend(chunk)
+        return bytes(chunks)
 
     async def readuntil(self, separator: bytes = b"\n") -> bytes:
         buf = bytearray()
