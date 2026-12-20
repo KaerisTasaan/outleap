@@ -526,7 +526,7 @@ class InventoryMCPServer:
             "inventory.delete": lambda: self._inventory.delete_selection(),
             "inventory.resolve_link": lambda: self._inventory.resolve_link(_uuid(args["object_id"])),
             "session.login": lambda: self._login.click_connect(),
-            "session.login_state": lambda: self._startup.post_startup_state(),
+            "session.login_state": lambda: self._startup.get_startup_state(),
             "session.quit": lambda: self._app.user_quit(),
             "session.apply_defaults": lambda: self._agent.apply_session_defaults(),
             "notification.list": lambda: self._notifications.list_channel_notifications(

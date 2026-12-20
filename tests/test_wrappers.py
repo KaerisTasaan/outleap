@@ -386,9 +386,16 @@ class TestWrappers(BaseClientTest):
         self.assertEqual({"result": "started"}, await fut)
 
         startup_api = outleap.LLStartUpAPI(self.client)
-        fut = startup_api.post_startup_state()
+        startup_api.post_startup_state()
         self.assertEqual("LLStartUp", self.protocol.sent_messages[-1]["pump"])
         self.assertEqual("postStartupState", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertNotIn("reply", self.protocol.sent_messages[-1]["data"])
+        self.assertNotIn("reqid", self.protocol.sent_messages[-1]["data"])
+
+        fut = startup_api.get_startup_state()
+        self.assertEqual("LLStartUp", self.protocol.sent_messages[-1]["pump"])
+        self.assertEqual("getStartupState", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual("reply_pump", self.protocol.sent_messages[-1]["data"]["reply"])
         self.protocol.inbound_messages.put_nowait(
             {"pump": "reply_pump", "data": {"str": "STATE_STARTED", "reqid": 2}}
         )

@@ -196,7 +196,7 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
             }
         )
         command = await viewer.reply_next({"str": "STATE_LOGIN_WAIT", "enum": 4})
-        self.assertEqual("postStartupState", command["data"]["op"])
+        self.assertEqual("getStartupState", command["data"]["op"])
         response = await self._recv()
         self.assertEqual("STATE_LOGIN_WAIT", response["result"]["structuredContent"]["str"])
 

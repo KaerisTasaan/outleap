@@ -982,9 +982,13 @@ class LLPanelLoginAPI(LEAPAPIWrapper):
 class LLStartUpAPI(LEAPAPIWrapper):
     PUMP_NAME = "LLStartUp"
 
-    def post_startup_state(self) -> Awaitable[Dict]:
-        """Refresh StartupState and return the viewer reply."""
-        return _response_handler(self._client.command(self._pump_name, "postStartupState", {}))
+    def post_startup_state(self) -> None:
+        """Refresh StartupState listeners. The shipped command sends no reply."""
+        self._client.void_command(self._pump_name, "postStartupState", {})
+
+    def get_startup_state(self) -> Awaitable[Dict]:
+        """Read the current viewer StartupState."""
+        return _response_handler(self._client.command(self._pump_name, "getStartupState", {}))
 
 
 class LLNotificationsAPI(LEAPAPIWrapper):
