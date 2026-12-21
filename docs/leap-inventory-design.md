@@ -6,9 +6,9 @@ MCP intent stays the goal. An agent manages inventory and session without deskto
 
 ## Purpose
 
-An agent uses MCP tools. Those tools call Outleap. Outleap sends LEAP commands. Firestorm runs the command on the existing viewer path and returns one LEAP reply.
+An agent uses MCP tools. Those tools call Outleap. Outleap sends LEAP commands. Firestorm drives the real viewer UI and returns one LEAP reply.
 
-Desktop clicks stay out of the operation path.
+The caller supplies inventory IDs, names, and a surface. The caller never supplies screen coordinates. The viewer finds the live widget and opens the same menu a click would open.
 
 The agent can:
 
@@ -40,7 +40,9 @@ This code may later be contributed. Fork updates must stay cheap.
 
 ## Verdict
 
-The MCP intent can be met with additive LEAP work and a short list of small viewer adapters.
+The MCP intent can be met by driving the real viewer UI and adding a short list of small adapters.
+
+LEAP opens the real context menu, gear menu, or Add menu, reads that live menu, and commits the real item.
 
 The current Firestorm ops branch fails the constraint. It rewrites list Delete confirm, changes right-click menu prepare, and runs move, create, and gallery rename through model writes.
 
@@ -77,7 +79,7 @@ MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP re
 | Tool | Role |
 | --- | --- |
 | `inventory.open_panel` | Open the default inventory floater. |
-| `inventory.get_ui_state` | Bounded panel state. |
+| `inventory.get_ui_state` | Bounded live UI state: panel, selection, rows, open menu, rename editor, prompts. |
 | `inventory.get_items_info` | Model info for given UUIDs. |
 | `inventory.get_direct_descendants` | Direct children of one folder. |
 | `inventory.expand_folder` | Expand one folder. |
@@ -90,8 +92,10 @@ MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP re
 | `inventory.select` | Replace selection. |
 | `inventory.add_to_selection` | Add to selection. |
 | `inventory.remove_from_selection` | Remove from selection. |
-| `inventory.get_context_actions` | List the live menu for the current surface. |
-| `inventory.invoke_context_action` | Run one live menu item. |
+| `inventory.open_menu` | Open the real context, gear, or Add menu for the current selection. |
+| `inventory.get_context_actions` | Read the open real menu. |
+| `inventory.invoke_context_action` | Commit one item on the open real menu. |
+| `inventory.close_menu` | Close the open menu. |
 | `inventory.continue_action` | Answer a prompt owned by an inventory command. |
 | `inventory.rename` | Named shortcut. Supply the new name. |
 | `inventory.create_folder` | Named shortcut. Supply the folder name. |
@@ -107,7 +111,9 @@ MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP re
 | `notification.list` | List visible notifications. |
 | `notification.respond` | Answer a standalone notification. |
 
-Named write tools save agent tokens. They still run the same viewer path as the matching menu command.
+Named write tools save agent tokens. They open the real menu, commit the matching item, and answer the prompt that click would open.
+
+Open, read, commit, and observe are separate steps. `get_context_actions` reads the menu that is open. Invoke commits that same menu. If the menu or selection changed, the reply is `stale`.
 
 `session.wait_ready` is one viewer wait on `StartupState`.
 
@@ -142,49 +148,79 @@ LEAP calls these existing paths and uses their rules.
 | --- | --- |
 | Open panel | `LLFloaterReg::showInstance("inventory")` |
 | Filter | `LLPanelMainInventory::onFilterEdit` |
-| Sort | Public `doCustomAction` for `sort_by_name`, `sort_by_recent`, `sort_folders_by_name`, `sort_system_folders_to_top`. Read current flags first. Call a flag command only when the value must change, because those two flag commands toggle. |
+| Sort | Open the real gear menu and commit the matching sort item. Read current flags first. Call a flag item only when the value must change, because those two flag items toggle. |
 | View mode | Public `setViewMode` |
 | Single-folder | Public `onViewModeClick`, `toggleViewMode`, `setSingleFolderViewRoot` |
 | Expand | `LLFolderViewFolder::setOpen` |
 | List selection | Folder view selection. `LLInventoryPanel::clearSelection` clears a deferred request only. |
 | Gallery selection | Public gallery select methods |
-| List actions | Public `LLInventoryPanel::doToSelected` |
-| Gallery actions | Public gallery `cut`, `paste`, `deleteSelection`, `doCreate`, and menu `doToSelected` after UUIDs are set |
-| Delete | List: `doToSelected("delete")`. Gallery: `deleteSelection`. Confirm stays on the shipped callback, which calls `removeSelectedItems`. |
-| Move | Native Cut, then native Paste on the destination. Paste already runs marketplace, outfit, stock, and RLVa checks. |
-| Create folder | Native New Folder. The viewer creates the default name. LEAP then runs native rename when the tool supplied a name. |
-| List rename | Select the row. Call public `LLFolderViewItem::rename`. That is the same commit `finishRenamingItem` uses. |
-| Gallery rename | Start gallery Rename. Answer `RenameItem` with `new_name`. |
+| List actions | Open the real list menu, then commit the live item. That item already calls `LLInventoryPanel::doToSelected`. |
+| Gallery actions | Open the real gallery menu, then commit the live item. That item already calls gallery menu `doToSelected`. |
+| Open list menu | Select the row, scroll it into view, then call public `LLFolderView::handleRightMouseDown` at a point inside that row. The viewer computes the point. |
+| Open gallery menu | Select the tile, then call public `LLInventoryGalleryItem::handleRightMouseDown`. Empty gallery uses the gallery background handler. |
+| Open gear or Add menu | Gear: public `LLMenuButton::handleKeyHere(KEY_RETURN)`. Add: commit `add_btn`, which opens `menu_inventory_add.xml`. |
+| Read open menu | `LLMenuHolderGL::getVisibleMenu`. Walk the live items. |
+| Commit menu item | Live `LLMenuItemGL::onCommit`. A branch item opens its submenu. |
+| Delete | Commit the real Delete item. Confirm stays on the shipped callback, which calls `removeSelectedItems`. |
+| Move | Commit Cut on the source menu, then Paste on the destination menu. Paste already runs marketplace, outfit, stock, and RLVa checks. |
+| Create folder | Commit New Folder on the real Add or context menu. The viewer creates the default name and opens the list renamer when that is the user path. LEAP then fills that editor when the tool supplied a name. |
+| List rename | Commit Rename. Fill the live `ren` editor. Call public `finishRenamingItem`. |
+| Gallery rename | Commit Rename. Answer the live `RenameItem` prompt with `new_name`. |
 | Quit | Public `userQuit` |
 | Autorespond and Unavailable | Public `gAgent` methods |
 | Startup | Public `LLStartUp::getStartupState` |
 
 `move_items_to_folder` and raw `changeItemParent` skip paste checks. LEAP move uses Cut and Paste.
 
-## Context menu
+## Real UI drive
 
-List and invoke read a menu built for the current selection. `handleRightMouseDown` keeps its current order.
+LEAP drives the same controls a user clicks.
 
-List: build a temporary menu from the same XML, then run the existing option pass. `updateMenuOptions` is private on the fork base. The smallest change is to make that existing method public. Right-click keeps its current order: focus, child hit test, menu build, selection adjust, one option pass, show.
+1. Select the target by UUID.
+2. Scroll that row or tile into view.
+3. Open the real menu through the existing handler.
+4. Read the visible menu.
+5. Commit the named item.
+6. Read the UI again: menu closed, editor open, or prompt open.
 
-Gallery: `createMenu` is public. `mUUIDs` is protected on `LLListContextMenu`. The smallest change is a public setter, or a disposable menu object that can set those UUIDs. The live mouse menu object stays untouched.
+The caller never sends x or y. The viewer uses the selected widget rect.
 
-Invoke rebuilds the menu, rechecks visible, enabled, and selection, then calls the native commit once. A later enabled menu item can dispatch without a new MCP tool.
+`handleRightMouseDown` stays on the fork order: focus, child hit test, menu build, selection adjust, one option pass, show. Restore that order from the current ops branch.
+
+If the real UI will not open a menu, or the item is disabled, the reply says so.
+
+## UI observation
+
+The caller must see what the UI is doing. `inventory.get_ui_state` returns a bounded live snapshot:
+
+- inventory floater visible
+- active tab, filter, sort
+- single-folder mode, view mode, single-folder root
+- list selection and gallery selection, reported apart in Combination
+- bounded visible rows, with loading and truncated flags
+- open menu, submenu, item IDs, labels, enabled and checked state
+- list rename editor: open or closed, target UUID, current text
+- visible notifications: UUID, name, message, buttons, fields
+
+`notification.list` remains the full prompt read. Session tools report login panel state, `StartupState`, Autorespond, and Unavailable. Credentials stay out of every reply.
+
+If a command opens a floater, picker, or second inventory window, the next `get_ui_state` names that window. This change drives the default inventory floater. It reports the other windows so the caller can see them.
 
 ## Core viewer changes that remain
 
 Each item is a visibility or entry change. Each item leaves the user path in place.
 
 1. `FSPanelLogin`: public entry that calls private `onClickConnect`, and listener lifetime on that panel. Firestorm login uses `FSPanelLogin`. Linden `LLPanelLogin` is compiled out. Justification: LEAP cannot click Connect while that method stays private.
-2. `LLFolderView::updateMenuOptions`: make the existing method public. Justification: LEAP must refresh a temporary menu with the same option pass the right-click path uses.
-3. Gallery menu UUID setter, or a disposable gallery menu. Justification: gallery `createMenu` needs the selected UUIDs, and `show` also pops the menu.
-4. Reply-bearing LEAP commands on existing listeners. Justification: shipped `LLNotifications.respond` sends no reply. Session wait and quit need a reply.
+2. `LLFolderView` rename editor accessors: read `mRenameItem` and `mRenamer` text, and set the editor text before `finishRenamingItem`. Justification: current selection does not prove which row the editor will commit, and the editor fields are protected.
+3. Reply-bearing LEAP commands on existing listeners. Justification: shipped `LLNotifications.respond` sends no reply. Session wait and quit need a reply.
+
+Menu open uses existing public handlers. `updateMenuOptions` stays private. Gallery menu UUIDs stay inside `LLListContextMenu::show`.
 
 No change to `llinventoryfunctions.cpp` Delete confirm is justified.
 No rewrite of `handleRightMouseDown` is justified.
 No Combination selection field in existing selection callbacks is justified.
 No new paste checker is justified.
-No change to `menu_create_inventory_item` is required for named create. Create then rename uses existing paths.
+Menu list and invoke use the visible menu.
 
 ## Session
 
@@ -215,6 +251,7 @@ Restore these shared paths to the fork base:
 - Direct model writes for move, create, and gallery rename
 - Copied `onViewModeClick` logic
 - Panel-owned second menu dispatcher
+- Hidden or temporary menu builders
 - MCP names already removed from C++ stay removed
 
 Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappers, late-reply ignore, and stock `agent.py`.
@@ -223,9 +260,10 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 
 - List Delete confirm still reads the live selection when a person answers the prompt in the viewer. LEAP can recheck selection before it answers that prompt. Guarding a human answer needs a core confirm change. This plan leaves that out.
 - Cut and Paste use the viewer clipboard and can change selection. Paste can finish in part. A named move reports the parents that changed. The result is the local viewer state after paste.
-- Native New Folder creates the default name. Named create then renames. If create succeeds and rename fails, the reply reports that state.
-- A menu read can start an inventory fetch. The first list can be incomplete.
-- An invoked action can open a floater or picker. Invoke can dispatch that action. The extra UI stays outside this change.
+- Native New Folder creates the default name and may open the list renamer. Named create fills that editor when it is open. If create succeeds and rename fails, the reply reports that state.
+- Opening a real menu can start an inventory fetch. The first menu read can be incomplete.
+- An invoked action can open a floater or picker. The next UI state read names that window. This change does not drive that extra window.
+- Driving `handleRightMouseDown` needs the target row in view. If the row cannot be brought into view, the reply is `rejected`.
 - Gallery has no expand or collapse. Those tools apply to the list tree.
 - Some native paths have no server completion signal. The reply reports local viewer state.
 - Saved credentials cover normal login. First-time credential entry is outside `session.login`.
@@ -238,8 +276,9 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 1. Restore Delete confirm and right-click behaviour. Keep LEAP framing and stock agent behaviour.
 2. Open the default panel and read names and children through LEAP, Outleap, and MCP.
 3. Add UI state, filter, sort, selection, expand, view mode, and single-folder enter and leave by calling existing public methods.
-4. Add temporary menu list, then native menu invoke.
-5. Add named writes on those native paths, with guarded continuations.
-6. Add login, viewer wait for ready, defaults, and quit.
+4. Open the real menus, read the visible menu, then commit a live item.
+5. Add named writes through those real menu items, with guarded continuations.
+6. Expose live UI state: open menu, rename editor, and prompts.
+7. Add login, viewer wait for ready, defaults, and quit.
 
 Each viewer adapter stays small enough to review on its own.
