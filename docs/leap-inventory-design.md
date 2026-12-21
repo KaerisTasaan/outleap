@@ -166,7 +166,7 @@ The gear menu can show Show Library. LEAP reports that item. Invoke of Show Libr
 
 ## Panel target
 
-The default floater has Inventory, Recent, Worn, and Favorites tabs. The visible labels are those names. The panel names are `All Items`, `Recent Items`, `Worn Items`, and `Favorites`. Recent, Worn, and Favorites can be hidden by settings. `inventory.set_tab` shows a hidden tab through the real gear items Show Recent tab, Show Worn tab, or Show Favorites tab, then selects it.
+The default floater has Inventory, Recent, Worn, and Favorites tabs. The visible labels are those names. The panel names are `All Items`, `Recent Items`, `Worn Items`, and `Favorites`. Recent, Worn, and Favorites can be hidden by settings. `inventory.set_tab` shows a hidden tab through the real gear items Show Recent tab, Show Worn tab, or Show Favorites tab, then selects it. A shown tab is `LLTabContainer::getTabVisibility`. The tab panel `getVisible` stays false while another tab is selected.
 
 `inventory.set_filter` filters the active tab. Recent and Worn keep their own tab rules. Worn excludes links. Filter still applies on those tabs. `FSSplitInventorySearchOverTabs` decides whether search text follows a tab change. The reply reports the active tab and the filter the viewer kept.
 
@@ -203,25 +203,25 @@ LEAP calls these existing paths and uses their rules.
 | --- | --- |
 | Open panel | `LLFloaterReg::showInstance("inventory")` |
 | User root | `LLInventoryModel::getRootFolderID` |
-| Filter | `LLPanelMainInventory::onFilterEdit` on the active tab. |
+| Filter | `LLPanelMainInventory::onFilterEdit` on the active tab. The reply and `get_ui_state` report the kept search text from `getFilterSubStringOrig`. `getFilterText` is a type summary. `mFilterText` stays stale until protected `setFilterTextFromFilter`. |
 | Tabs | Public `LLTabContainer::selectTabByName` on `inventory filter tabs`. |
-| Show a hidden tab | Commit the real gear item that shows Recent, Worn, or Favorites. |
+| Show a hidden tab | Commit the real gear item that shows Recent, Worn, or Favorites. Those items sit in `tabs_and_views_menu`. |
 | Folder load | `LLInventoryModel::isCategoryComplete`, descendent counts, and the native folder fetch. |
 | User inventory load | `inventoryFetchStarted`, `inventoryFetchInProgress`, `inventoryFetchCompleted`. |
-| Sort | Open the real gear menu, open Sorting if needed, and commit the matching sort item. Read current flags first. Call a flag item only when the value must change, because those two flag items toggle. Reopen the real submenu after a leaf commit. |
+| Sort | Open the real gear menu, open `sorting_menu` if needed, and commit the matching sort item. `sort_by_name` and `sort_by_recent` sit in that submenu. Read current flags first. Call a flag item only when the value must change, because those two flag items toggle. Reopen the real submenu after a leaf commit. |
 | Default list tree | Public `onViewModeClick` only when `isSingleFolderMode` is true. |
 | Expand | `LLFolderViewFolder::setOpen` |
 | List selection | Public folder view selection methods. Wait until the intended row is selected. `LLInventoryPanel::setSelectionByID` can defer. Clear a pending selection request on failure. |
 | List actions | Open the real list menu, then commit the live item. That item already calls `LLInventoryPanel::doToSelected`. |
 | Open list menu | Select the row, wait for layout, scroll the row into view, then call public `LLFolderView::handleRightMouseDown` at a point in that row title rect. The viewer computes the point. Recheck selection after the handler. |
 | Open gear or Add menu | Gear: public `LLMenuButton::handleKeyHere(KEY_RETURN)`. Add: commit `add_btn`, which opens `menu_inventory_add.xml`. |
-| Read open menu | Walk the live menu chain from the opened menu. `getVisibleMenu` returns the first visible menu child and does not name the owner. |
-| Commit menu item | Recheck the menu token, then live visibility and enabled state. Then call `LLMenuItemGL::onCommit`. A branch item opens its submenu. Return the live label and the item ID. |
-| Delete | Commit the real Delete item. Confirm stays on the shipped callback, which calls `removeSelectedItems`. |
+| Read open menu | Walk the live menu chain from the opened menu. Follow both `LLMenuItemBranchGL` and `LLContextMenuBranch`. Gear submenus Tabs & Views and Sorting are `LLContextMenuBranch`. `getVisibleMenu` returns the first visible menu child and does not name the owner. |
+| Commit menu item | Recheck the menu token, then live visibility and enabled state. Then call `LLMenuItemGL::onCommit`. A branch item opens its submenu. If the named item sits in a closed submenu, open that parent branch, then commit the item. Return the live label and the item ID. |
+| Delete | Commit the real Delete item. Confirm stays on the shipped callback, which calls `removeSelectedItems`. A folder can keep Delete disabled until the viewer check finishes. Open the menu, read Delete, and if it is disabled, close and open the menu once more. If it stays disabled, reject and return the menu actions. |
 | Move | Commit Cut on the source menu, check the clipboard, then Paste on the destination menu. Paste already runs marketplace, outfit, stock, and RLVa checks. A link moves by Cut and Paste of the link UUID. |
 | Create folder | Add-menu New Folder selects Inventory and creates at the user root. A folder context menu creates under that folder. Add-menu New Folder is disabled on Recent. The viewer creates the default name and opens the list renamer when that is the user path. |
 | Rename | Commit Rename. Bind the live `ren` editor to its UUID. Validate the name. Fill the editor. Call public `finishRenamingItem`. |
-| Copy and Cut | Commit the real Copy or Cut item. Check that the clipboard holds the intended UUIDs and mode. |
+| Copy and Cut | Commit the real Copy or Cut item. Check that the clipboard holds the intended UUIDs and mode. A folder can keep Cut disabled until the same viewer check as Delete finishes. Use the same one reopen. Move uses Cut and follows that check. |
 | Paste | Select the destination folder, open its real menu, commit Paste. |
 | Paste As Link | Select the destination folder, open its real menu, commit Paste As Link. The live menu already applies the viewer checks. |
 | Create link | Commit Copy on the source, check the clipboard, then Paste As Link on the destination. |
@@ -387,6 +387,10 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 - Saved credentials cover normal login. First-time credential entry is outside `session.login`.
 - After MCP stop, stock `outleap-agent` stays up and does not dial again. A new MCP listen needs a new Firestorm start.
 - Gear sort flag items toggle. LEAP must read current flags before it commits them.
+- Gear submenus are `LLContextMenuBranch`. A walk that follows only `LLMenuItemBranchGL` misses Recent, Worn, Favorites, and the sort items.
+- `onFilterEdit` can filter the list while `getFilterText` still returns the old `mFilterText`. The kept search text is `getFilterSubStringOrig`.
+- A new folder can show Cut or Delete disabled on the first menu open.
+- A shown Recent, Worn, or Favorites tab can keep its panel `getVisible` false until that tab is selected.
 - Protect and Unprotect exist on the list folder menu.
 - Firestorm Protect applies to folders. Items have no Protect menu. Item modify, copy, and transfer come from `inventory.get_permissions`.
 - `inventory.get_permissions` reads local model permissions. If the item is still loading, the reply says so.
