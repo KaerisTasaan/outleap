@@ -439,6 +439,8 @@ class InventoryMCPServer:
                     "serverInfo": {"name": "firestorm-inventory", "version": "0.1.0"},
                 },
             }
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {}}
         if method == "tools/list":
             return {
                 "jsonrpc": "2.0",
