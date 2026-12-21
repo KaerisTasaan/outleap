@@ -20,6 +20,8 @@ The agent can:
 - enter and leave single-folder view
 - set view mode
 - set, add, and remove selection
+- use the Inventory, Recent, Worn, and Favorites tabs
+- filter the active tab
 - rename, create a folder, move, and delete
 - copy, cut, paste, and paste as link
 - create a link in a destination folder
@@ -88,7 +90,9 @@ MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP re
 | `inventory.get_direct_descendants` | Direct children of one folder. |
 | `inventory.expand_folder` | Expand one folder. |
 | `inventory.collapse_folder` | Collapse one folder. |
-| `inventory.set_filter` | Set the panel filter. |
+| `inventory.set_filter` | Set the filter on the active inventory tab. |
+| `inventory.set_tab` | Select Inventory, Recent, Worn, or Favorites. Show a hidden tab first. |
+| `inventory.get_load_state` | Report folder load and whole-inventory fetch state. |
 | `inventory.set_sort` | Set sort flags to the requested values. |
 | `inventory.enter_single_folder` | Enter single-folder view. Optional `folder_id`. |
 | `inventory.leave_single_folder` | Leave single-folder view. |
@@ -136,6 +140,8 @@ Quit confirm uses `session.continue_quit`. Inventory confirms use `inventory.con
 | Result | Meaning |
 | --- | --- |
 | `completed` | The viewer finished the action. The reply holds the observed local state. |
+| `completed_partial` | The action ran. Some items may be missing or still moving. The reply tells the caller to inspect the result. |
+| `incomplete` | The list or menu was read. The folder or inventory is still loading. The reply tells the caller to inspect load state. |
 | `dispatched` | The menu handler ran. That action has no completion signal. |
 | `rejected` | The target, selection, or enable check failed. No write ran. |
 | `awaiting_input` | A confirm or field is open. The reply holds the continuation ID and the prompt. |
@@ -144,11 +150,21 @@ Quit confirm uses `session.continue_quit`. Inventory confirms use `inventory.con
 
 If a write was sent and no definitive reply arrives, MCP reports that the outcome is unknown.
 
+MCP returns the viewer result and the inspect message. For paste, the message is: Paste complete but may be partial, inspect results to check outcome. For a list or menu read while load is unfinished, the message is: List may be incomplete, inspect load state.
+
+`inventory.get_load_state` takes an optional `folder_id`. With a folder, it reports that folder complete flag, server descendent count, and viewer descendent count. Without a folder, it reports whole-inventory fetch state. The caller uses this to know whether all elements are loaded.
+
 The viewer owns waits. A wait has a deadline. The MCP deadline is longer than the viewer deadline, so MCP can return the viewer result.
 
 ## Panel target
 
-Commands act on the default inventory floater. A folder opened with Open in new window is a typed inventory instance. LEAP does not drive that instance.
+Commands act on the default inventory floater. Scope is user Inventory. Library is out of scope.
+
+The default floater has Inventory, Recent, Worn, and Favorites tabs. Recent and Worn can be hidden by settings. `inventory.set_tab` shows a hidden tab through the real gear menu, then selects it.
+
+`inventory.set_filter` filters the active tab. Recent and Worn keep their own tab rules. Filter still applies on those tabs.
+
+A folder opened with Open in new window is a typed inventory instance. LEAP does not drive that instance.
 
 List and gallery keep separate menus and separate selection. Combination reports both halves. A command that needs one surface takes an explicit surface when the target is ambiguous.
 
@@ -159,7 +175,11 @@ LEAP calls these existing paths and uses their rules.
 | Need | Existing path |
 | --- | --- |
 | Open panel | `LLFloaterReg::showInstance("inventory")` |
-| Filter | `LLPanelMainInventory::onFilterEdit` |
+| Filter | `LLPanelMainInventory::onFilterEdit` on the active tab. |
+| Tabs | Public `LLTabContainer::selectTabByName` on `inventory filter tabs`. Names: `All Items`, `Recent Items`, `Worn Items`, `Favorites`. |
+| Show a hidden tab | Commit the real gear item that shows Recent, Worn, or Favorites. |
+| Folder load | `LLInventoryModel::isCategoryComplete` and `fetchDescendentsOf`. |
+| Whole inventory load | `LLInventoryModelBackgroundFetch::isEverythingFetched` and `folderFetchActive`. |
 | Sort | Open the real gear menu and commit the matching sort item. Read current flags first. Call a flag item only when the value must change, because those two flag items toggle. |
 | View mode | Public `setViewMode` |
 | Single-folder | Public `onViewModeClick`, `toggleViewMode`, `setSingleFolderViewRoot` |
@@ -213,7 +233,8 @@ If the real UI will not open a menu, or the item is disabled, the reply says so.
 The caller must see what the UI is doing. `inventory.get_ui_state` returns a bounded live snapshot:
 
 - inventory floater visible
-- active tab, filter, sort
+- visible tabs, active tab, filter on that tab, sort
+- folder load and whole-inventory fetch state
 - single-folder mode, view mode, single-folder root
 - list selection and gallery selection, reported apart in Combination
 - bounded visible rows, with loading and truncated flags
@@ -280,15 +301,16 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 ## Concerns
 
 - List Delete confirm still reads the live selection when a person answers the prompt in the viewer. LEAP can recheck selection before it answers that prompt. Guarding a human answer needs a core confirm change. This plan leaves that out.
-- Cut and Paste use the viewer clipboard and can change selection. Paste can finish in part. A named move reports the parents that changed. The result is the local viewer state after paste.
+- Cut and Paste use the viewer clipboard and can change selection. Paste can finish in part. The paste, paste-link, create-link, and move replies use `completed_partial` and say: Paste complete but may be partial, inspect results to check outcome. The reply also holds the clipboard UUIDs and the destination children the viewer can see now.
 - Native New Folder creates the default name and may open the list renamer. Named create fills that editor when it is open. If create succeeds and rename fails, the reply reports that state.
-- Opening a real menu can start an inventory fetch. The first menu read can be incomplete.
+- Opening a real menu or reading children can start an inventory fetch. The first list can be incomplete. The reply uses `incomplete` and says: List may be incomplete, inspect load state. `inventory.get_load_state` and `inventory.get_ui_state` report `isCategoryComplete`, fetch active, and `isEverythingFetched`.
 - An invoked action can open a floater or picker. The next UI state read names that window. This change does not drive that extra window.
 - Driving `handleRightMouseDown` needs the target row in view. If the row cannot be brought into view, the reply is `rejected`.
-- Gallery has no expand or collapse. Those tools apply to the list tree.
+- Gallery has no expand or collapse. Those tools apply to the list tree on the active tab.
+- Library is out of scope.
 - Some native paths have no server completion signal. The reply reports local viewer state.
 - Saved credentials cover normal login. First-time credential entry is outside `session.login`.
-- Shipped `getDirectDescendants` reads local arrays. An empty reply can mean the folder is still loading. The bounded children read must say when the folder is still loading.
+- Shipped `getDirectDescendants` reads local arrays. An empty reply can mean the folder is still loading. The bounded children read must say when the folder is still loading, and must use `incomplete` until `isCategoryComplete` is true.
 - After MCP stop, stock `outleap-agent` stays up and does not dial again. A new MCP listen needs a new Firestorm start.
 - Gear sort flag items toggle. LEAP must read current flags before it commits them.
 - Protect and Unprotect exist on the list folder menu. The gallery menu has no Protect item. A gallery protect request is `rejected` unless the caller first leaves gallery or uses the list surface.
@@ -301,11 +323,11 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 
 1. Restore Delete confirm and right-click behaviour. Keep LEAP framing and stock agent behaviour.
 2. Open the default panel and read names and children through LEAP, Outleap, and MCP.
-3. Add UI state, filter, sort, selection, expand, view mode, and single-folder enter and leave by calling existing public methods.
+3. Add UI state, tabs, filter, sort, selection, expand, view mode, single-folder enter and leave, and load state by calling existing public methods.
 4. Open the real menus, read the visible menu, then commit a live item.
 5. Add named writes through those real menu items, with guarded continuations. Include copy, cut, paste, paste as link, create link, protect, and unprotect.
 6. Add `inventory.get_permissions` and folder protect reads.
-7. Expose live UI state: open menu, rename editor, clipboard, and prompts.
+7. Expose live UI state: tabs, filter, load state, open menu, rename editor, clipboard, and prompts.
 8. Add login, viewer wait for ready, defaults, and quit.
 
 Each viewer adapter stays small enough to review on its own.
