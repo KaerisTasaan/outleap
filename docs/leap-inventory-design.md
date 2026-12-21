@@ -21,6 +21,10 @@ The agent can:
 - set view mode
 - set, add, and remove selection
 - rename, create a folder, move, and delete
+- copy, cut, paste, and paste as link
+- create a link in a destination folder
+- protect and unprotect a folder
+- inspect modify, copy, and transfer permissions
 - list and run inventory context menu actions
 - log in
 - quit Firestorm
@@ -101,6 +105,14 @@ MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP re
 | `inventory.create_folder` | Named shortcut. Supply the folder name. |
 | `inventory.move` | Named shortcut. Supply the destination folder. |
 | `inventory.delete` | Named shortcut. Delete the current selection. |
+| `inventory.copy` | Named shortcut. Commit Copy on the current selection. |
+| `inventory.cut` | Named shortcut. Commit Cut on the current selection. |
+| `inventory.paste` | Named shortcut. Commit Paste into the destination folder. |
+| `inventory.paste_link` | Named shortcut. Commit Paste As Link into the destination folder. |
+| `inventory.create_link` | Named shortcut. Copy the source, then Paste As Link into the destination. |
+| `inventory.protect` | Named shortcut. Commit Protect on a list folder. |
+| `inventory.unprotect` | Named shortcut. Commit Unprotect on a list folder. |
+| `inventory.get_permissions` | Read modify, copy, and transfer flags. No UI change. |
 | `inventory.resolve_link` | Resolve one inventory link. |
 | `session.login` | Start login from the Firestorm login panel. |
 | `session.login_state` | Read `StartupState`. |
@@ -166,6 +178,13 @@ LEAP calls these existing paths and uses their rules.
 | Create folder | Commit New Folder on the real Add or context menu. The viewer creates the default name and opens the list renamer when that is the user path. LEAP then fills that editor when the tool supplied a name. |
 | List rename | Commit Rename. Fill the live `ren` editor. Call public `finishRenamingItem`. |
 | Gallery rename | Commit Rename. Answer the live `RenameItem` prompt with `new_name`. |
+| Copy and Cut | Commit the real Copy or Cut item. The viewer clipboard holds the UUIDs. |
+| Paste | Select the destination folder, open its real menu, commit Paste. |
+| Paste As Link | Select the destination folder, open its real menu, commit Paste As Link. The viewer already checks linkable type, library, and protected folder type. |
+| Create link | Commit Copy on the source, then Paste As Link on the destination. |
+| Protect and Unprotect | List folder menu items `ProtectFolder` and `UnprotectFolder`. Those items write `FSProtectedFolders`. |
+| Inspect permissions | Read `LLViewerInventoryItem::getPermissions`. Report the same owner, anyone, group, and next-owner flags the Properties floater shows. |
+| Inspect folder protect | Read `LLInventoryModel::getProtectedCategories`. |
 | Quit | Public `userQuit` |
 | Autorespond and Unavailable | Public `gAgent` methods |
 | Startup | Public `LLStartUp::getStartupState` |
@@ -201,6 +220,8 @@ The caller must see what the UI is doing. `inventory.get_ui_state` returns a bou
 - open menu, submenu, item IDs, labels, enabled and checked state
 - list rename editor: open or closed, target UUID, current text
 - visible notifications: UUID, name, message, buttons, fields
+- inventory clipboard: UUIDs and cut or copy mode
+- folder protect flag for listed folders
 
 `notification.list` remains the full prompt read. Session tools report login panel state, `StartupState`, Autorespond, and Unavailable. Credentials stay out of every reply.
 
@@ -269,7 +290,12 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 - Saved credentials cover normal login. First-time credential entry is outside `session.login`.
 - Shipped `getDirectDescendants` reads local arrays. An empty reply can mean the folder is still loading. The bounded children read must say when the folder is still loading.
 - After MCP stop, stock `outleap-agent` stays up and does not dial again. A new MCP listen needs a new Firestorm start.
-- `doCustomAction` sort flag commands toggle. LEAP must read current flags before it calls them.
+- Gear sort flag items toggle. LEAP must read current flags before it commits them.
+- Protect and Unprotect exist on the list folder menu. The gallery menu has no Protect item. A gallery protect request is `rejected` unless the caller first leaves gallery or uses the list surface.
+- Firestorm Protect applies to folders. Items have no Protect menu. Item modify, copy, and transfer come from `inventory.get_permissions`.
+- Paste As Link stays disabled when the clipboard type cannot link, the source is Library, or the destination is a protected folder type.
+- `inventory.get_permissions` reads local model permissions. If the item is still loading, the reply says so.
+- Copy Name, Copy UUID, Find Original, Find All Links, and Replace Links stay on the generic menu invoke path.
 
 ## Implementation order
 
@@ -277,8 +303,9 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 2. Open the default panel and read names and children through LEAP, Outleap, and MCP.
 3. Add UI state, filter, sort, selection, expand, view mode, and single-folder enter and leave by calling existing public methods.
 4. Open the real menus, read the visible menu, then commit a live item.
-5. Add named writes through those real menu items, with guarded continuations.
-6. Expose live UI state: open menu, rename editor, and prompts.
-7. Add login, viewer wait for ready, defaults, and quit.
+5. Add named writes through those real menu items, with guarded continuations. Include copy, cut, paste, paste as link, create link, protect, and unprotect.
+6. Add `inventory.get_permissions` and folder protect reads.
+7. Expose live UI state: open menu, rename editor, clipboard, and prompts.
+8. Add login, viewer wait for ready, defaults, and quit.
 
 Each viewer adapter stays small enough to review on its own.
