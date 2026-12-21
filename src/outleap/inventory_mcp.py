@@ -711,9 +711,23 @@ class InventoryMCPServer:
     def _remember_owned_prompt(self, name: str, reply: Dict[str, Any]) -> None:
         if reply.get("result") != "awaiting_input":
             if name in {"inventory.continue_action", "session.continue_quit"}:
-                continuation = reply.get("continuation_id")
-                if continuation is not None:
-                    self._owned_prompts.pop(_prompt_key(continuation), None)
+                reason = reply.get("reason")
+                if reply.get("result") in {"rejected", "stale"} and reason in {
+                    "selection changed",
+                    "tab changed",
+                    "panel changed",
+                    "folder changed",
+                    "clipboard changed",
+                    "answer is empty",
+                    "option is out of range",
+                }:
+                    return
+                owner = "inventory" if name.startswith("inventory.") else "quit"
+                self._owned_prompts = {
+                    key: value
+                    for key, value in self._owned_prompts.items()
+                    if value != owner
+                }
             return
         owner = None
         if name.startswith("inventory."):

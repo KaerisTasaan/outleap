@@ -627,3 +627,57 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         content = refused["result"]["structuredContent"]
         self.assertEqual("rejected", content["result"])
         self.assertIn("inventory", content["reason"])
+
+    async def test_continue_clears_owned_prompt(self):
+        viewer = await self._connect_viewer()
+        continuation = str(uuid.uuid4())
+        notification = str(uuid.uuid4())
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 49,
+                "method": "tools/call",
+                "params": {"name": "inventory.delete", "arguments": {}},
+            }
+        )
+        await viewer.reply_next(
+            {
+                "result": "awaiting_input",
+                "continuation_id": continuation,
+                "notification_uuid": notification,
+                "prompt": "Delete selected items?",
+            }
+        )
+        first = await self._recv()
+        self.assertEqual("awaiting_input", first["result"]["structuredContent"]["result"])
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 50,
+                "method": "tools/call",
+                "params": {
+                    "name": "inventory.continue_action",
+                    "arguments": {
+                        "continuation_id": continuation,
+                        "arguments": {"accept": True},
+                    },
+                },
+            }
+        )
+        await viewer.reply_next({"result": "completed"})
+        second = await self._recv()
+        self.assertEqual("completed", second["result"]["structuredContent"]["result"])
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 51,
+                "method": "tools/call",
+                "params": {
+                    "name": "notification.respond",
+                    "arguments": {"uuid": notification, "response": {"Yes": True}},
+                },
+            }
+        )
+        await viewer.reply_next({"result": "stale", "reason": "notification is not open"})
+        third = await self._recv()
+        self.assertEqual("stale", third["result"]["structuredContent"]["result"])
