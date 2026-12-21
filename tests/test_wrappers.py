@@ -291,8 +291,9 @@ class TestWrappers(BaseClientTest):
         inventory_api = outleap.LLInventoryAPI(self.client)
         object_id = uuid.uuid4()
 
-        fut = inventory_api.get_context_actions()
+        fut = inventory_api.get_context_actions("menu-1")
         self.assertEqual("getContextActions", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual("menu-1", self.protocol.sent_messages[-1]["data"]["menu_token"])
         self.protocol.inbound_messages.put_nowait({"pump": "reply_pump", "data": {"actions": [], "reqid": 1}})
         self.assertEqual({"actions": []}, await fut)
 
@@ -330,9 +331,9 @@ class TestWrappers(BaseClientTest):
                 {"sort_by": "name", "folders_always_by_name": True},
             ),
             (
-                lambda: inventory_api.invoke_context_action("delete"),
+                lambda: inventory_api.invoke_context_action("menu-1", "delete"),
                 "invokeContextAction",
-                {"action_id": "delete"},
+                {"menu_token": "menu-1", "action_id": "delete"},
             ),
             (
                 lambda: inventory_api.continue_action(continuation_id, {"ok": True}),
@@ -348,13 +349,37 @@ class TestWrappers(BaseClientTest):
             (lambda: inventory_api.move_objects(folder_id), "moveObjects", {"folder_id": folder_id}),
             (lambda: inventory_api.delete_selection(), "deleteSelection", {}),
             (lambda: inventory_api.open_panel(), "openPanel", {}),
-            (lambda: inventory_api.enter_single_folder(), "enterSingleFolder", {}),
+            (lambda: inventory_api.get_root(), "getRoot", {}),
+            (lambda: inventory_api.set_tab("Inventory"), "setTab", {"tab": "Inventory"}),
             (
-                lambda: inventory_api.enter_single_folder(folder_id),
-                "enterSingleFolder",
+                lambda: inventory_api.get_load_state(folder_id=folder_id),
+                "getLoadState",
                 {"folder_id": folder_id},
             ),
-            (lambda: inventory_api.leave_single_folder(), "leaveSingleFolder", {}),
+            (lambda: inventory_api.open_menu("gear"), "openMenu", {"menu": "gear"}),
+            (lambda: inventory_api.close_menu("menu-1"), "closeMenu", {"menu_token": "menu-1"}),
+            (lambda: inventory_api.copy_selection(), "copySelection", {}),
+            (lambda: inventory_api.cut_selection(), "cutSelection", {}),
+            (lambda: inventory_api.paste_into(folder_id), "pasteInto", {"folder_id": folder_id}),
+            (lambda: inventory_api.paste_link_into(folder_id), "pasteLinkInto", {"folder_id": folder_id}),
+            (
+                lambda: inventory_api.create_link(object_id, folder_id),
+                "createLink",
+                {"object_id": object_id, "folder_id": folder_id},
+            ),
+            (lambda: inventory_api.protect_folder(folder_id), "protectFolder", {"folder_id": folder_id}),
+            (lambda: inventory_api.unprotect_folder(folder_id), "unprotectFolder", {"folder_id": folder_id}),
+            (lambda: inventory_api.get_permissions(object_id), "getPermissions", {"object_id": object_id}),
+            (
+                lambda: inventory_api.get_user_items_info([object_id]),
+                "getUserItemsInfo",
+                {"item_ids": [object_id]},
+            ),
+            (
+                lambda: inventory_api.get_user_direct_descendants(folder_id, limit=10, cursor="c1"),
+                "getUserDirectDescendants",
+                {"folder_id": folder_id, "limit": 10, "cursor": "c1"},
+            ),
             (lambda: inventory_api.get_items_info([object_id]), "getItemsInfo", {"item_ids": [object_id]}),
             (
                 lambda: inventory_api.get_direct_descendants(folder_id),
@@ -378,19 +403,23 @@ class TestWrappers(BaseClientTest):
         self.assertFalse(hasattr(inventory_api, "select_object"))
         self.assertFalse(hasattr(inventory_api, "delete_object"))
         self.assertFalse(hasattr(inventory_api, "move_object"))
+        self.assertFalse(hasattr(inventory_api, "enter_single_folder"))
+        self.assertFalse(hasattr(inventory_api, "leave_single_folder"))
+        self.assertFalse(hasattr(inventory_api, "set_view_mode"))
 
     async def test_session_and_notification_wrapper_signatures(self):
         self._write_welcome()
         await self.client.connect()
 
         login_api = outleap.LLPanelLoginAPI(self.client)
-        fut = login_api.click_connect()
+        fut = login_api.commit_login()
         self.assertEqual("LLPanelLogin", self.protocol.sent_messages[-1]["pump"])
-        self.assertEqual("clickConnect", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual("commitLogin", self.protocol.sent_messages[-1]["data"]["op"])
         self.protocol.inbound_messages.put_nowait(
             {"pump": "reply_pump", "data": {"result": "started", "reqid": 1}}
         )
         self.assertEqual({"result": "started"}, await fut)
+        self.assertFalse(hasattr(login_api, "click_connect"))
 
         startup_api = outleap.LLStartUpAPI(self.client)
         startup_api.post_startup_state()
@@ -408,13 +437,29 @@ class TestWrappers(BaseClientTest):
         )
         self.assertEqual({"str": "STATE_STARTED"}, await fut)
 
+        fut = startup_api.wait_ready(12)
+        self.assertEqual("waitReady", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(12, self.protocol.sent_messages[-1]["data"]["timeout_seconds"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"result": "completed", "state": "STATE_STARTED", "reqid": 3}}
+        )
+        self.assertEqual({"result": "completed", "state": "STATE_STARTED"}, await fut)
+
         app_api = outleap.LLAppViewerAPI(self.client)
         fut = app_api.user_quit()
         self.assertEqual("userQuit", self.protocol.sent_messages[-1]["data"]["op"])
         self.protocol.inbound_messages.put_nowait(
-            {"pump": "reply_pump", "data": {"result": "awaiting_input", "reqid": 3}}
+            {"pump": "reply_pump", "data": {"result": "awaiting_input", "reqid": 4}}
         )
         self.assertEqual({"result": "awaiting_input"}, await fut)
+
+        fut = app_api.continue_quit({"ok": True})
+        self.assertEqual("continueQuit", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual({"ok": True}, self.protocol.sent_messages[-1]["data"]["arguments"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"result": "completed", "reqid": 5}}
+        )
+        self.assertEqual({"result": "completed"}, await fut)
 
         agent_api = outleap.LLAgentAPI(self.client)
         fut = agent_api.apply_session_defaults()
@@ -422,7 +467,7 @@ class TestWrappers(BaseClientTest):
         self.protocol.inbound_messages.put_nowait(
             {
                 "pump": "reply_pump",
-                "data": {"autorespond": True, "unavailable": True, "reqid": 4},
+                "data": {"autorespond": True, "unavailable": True, "reqid": 6},
             }
         )
         self.assertEqual({"autorespond": True, "unavailable": True}, await fut)
@@ -432,7 +477,7 @@ class TestWrappers(BaseClientTest):
         self.assertEqual("listChannelNotifications", self.protocol.sent_messages[-1]["data"]["op"])
         self.assertEqual("Visible", self.protocol.sent_messages[-1]["data"]["channel"])
         self.protocol.inbound_messages.put_nowait(
-            {"pump": "reply_pump", "data": {"notifications": [], "reqid": 5}}
+            {"pump": "reply_pump", "data": {"notifications": [], "reqid": 7}}
         )
         self.assertEqual({"notifications": []}, await fut)
 
@@ -441,6 +486,6 @@ class TestWrappers(BaseClientTest):
         self.assertEqual("respondWithReply", self.protocol.sent_messages[-1]["data"]["op"])
         self.assertEqual(note_id, self.protocol.sent_messages[-1]["data"]["uuid"])
         self.protocol.inbound_messages.put_nowait(
-            {"pump": "reply_pump", "data": {"result": "completed", "reqid": 6}}
+            {"pump": "reply_pump", "data": {"result": "completed", "reqid": 8}}
         )
         self.assertEqual({"result": "completed"}, await fut)

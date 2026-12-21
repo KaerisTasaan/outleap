@@ -39,7 +39,50 @@ Lifetime:
 - Close MCP while Firestorm stays up. The stock agent does not dial again. Start Firestorm again after MCP listens.
 - One Firestorm run and one MCP listen form one LEAP session.
 
-Each MCP tool calls one Outleap wrapper and returns the viewer reply. `session.login` returns when login starts. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`.
+Each MCP tool calls one Outleap wrapper and returns the viewer reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`.
+
+MCP tools:
+
+- `inventory.open_panel`
+- `inventory.get_ui_state`
+- `inventory.get_root`
+- `inventory.get_items_info`
+- `inventory.get_direct_descendants`
+- `inventory.expand_folder`
+- `inventory.collapse_folder`
+- `inventory.set_filter`
+- `inventory.set_tab`
+- `inventory.get_load_state`
+- `inventory.set_sort`
+- `inventory.select`
+- `inventory.add_to_selection`
+- `inventory.remove_from_selection`
+- `inventory.open_menu`
+- `inventory.get_context_actions`
+- `inventory.invoke_context_action`
+- `inventory.close_menu`
+- `inventory.continue_action`
+- `inventory.rename`
+- `inventory.create_folder`
+- `inventory.move`
+- `inventory.delete`
+- `inventory.copy`
+- `inventory.cut`
+- `inventory.paste`
+- `inventory.paste_link`
+- `inventory.create_link`
+- `inventory.protect`
+- `inventory.unprotect`
+- `inventory.get_permissions`
+- `inventory.resolve_link`
+- `session.login`
+- `session.login_state`
+- `session.wait_ready`
+- `session.quit`
+- `session.continue_quit`
+- `session.apply_defaults`
+- `notification.list`
+- `notification.respond`
 
 The upstream Outleap notes follow.
 

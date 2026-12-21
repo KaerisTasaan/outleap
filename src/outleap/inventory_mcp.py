@@ -20,44 +20,59 @@ from .api_wrappers import (
 from .client import LEAPClient
 from .protocol import LEAPProtocol
 
+PASTE_PARTIAL_MESSAGE = "Paste complete but may be partial, inspect results to check outcome."
+INCOMPLETE_LIST_MESSAGE = "List may be incomplete, inspect load state."
+
 WRITE_TOOLS = {
+    "inventory.open_panel",
     "inventory.expand_folder",
     "inventory.collapse_folder",
     "inventory.set_filter",
+    "inventory.set_tab",
     "inventory.set_sort",
-    "inventory.enter_single_folder",
-    "inventory.leave_single_folder",
-    "inventory.set_view_mode",
     "inventory.select",
     "inventory.add_to_selection",
     "inventory.remove_from_selection",
+    "inventory.open_menu",
     "inventory.invoke_context_action",
+    "inventory.close_menu",
     "inventory.continue_action",
     "inventory.rename",
     "inventory.create_folder",
     "inventory.move",
     "inventory.delete",
-    "inventory.open_panel",
+    "inventory.copy",
+    "inventory.cut",
+    "inventory.paste",
+    "inventory.paste_link",
+    "inventory.create_link",
+    "inventory.protect",
+    "inventory.unprotect",
     "session.login",
     "session.quit",
+    "session.continue_quit",
     "session.apply_defaults",
     "notification.respond",
 }
 
 TOOLS = {
     "inventory.open_panel": {
-        "description": "Open the inventory floater.",
+        "description": "Open the default inventory floater. Leave single-folder view if that view is on.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     "inventory.get_ui_state": {
-        "description": "Return bounded active inventory panel state.",
+        "description": "Return bounded live inventory UI state.",
         "inputSchema": {
             "type": "object",
             "properties": {"max_rows": {"type": "integer", "minimum": 1, "maximum": 100}},
         },
     },
+    "inventory.get_root": {
+        "description": "Return the user Inventory root UUID.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
     "inventory.get_items_info": {
-        "description": "Return inventory item and folder info for the given UUIDs.",
+        "description": "Return model info for given user-Inventory UUIDs.",
         "inputSchema": {
             "type": "object",
             "required": ["item_ids"],
@@ -65,15 +80,19 @@ TOOLS = {
         },
     },
     "inventory.get_direct_descendants": {
-        "description": "Return the direct children of one inventory folder.",
+        "description": "Return a bounded page of direct children of one user-Inventory folder.",
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
-            "properties": {"folder_id": {"type": "string"}},
+            "properties": {
+                "folder_id": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1},
+                "cursor": {"type": "string"},
+            },
         },
     },
     "inventory.expand_folder": {
-        "description": "Expand a folder in the active inventory panel.",
+        "description": "Expand one folder.",
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
@@ -81,7 +100,7 @@ TOOLS = {
         },
     },
     "inventory.collapse_folder": {
-        "description": "Collapse a folder in the active inventory panel.",
+        "description": "Collapse one folder.",
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
@@ -89,15 +108,30 @@ TOOLS = {
         },
     },
     "inventory.set_filter": {
-        "description": "Set the active inventory panel filter.",
+        "description": "Set the filter on the active inventory tab. Return the filter the viewer kept.",
         "inputSchema": {
             "type": "object",
             "required": ["filter"],
             "properties": {"filter": {"type": "string"}},
         },
     },
+    "inventory.set_tab": {
+        "description": "Select Inventory, Recent, Worn, or Favorites. Show a hidden tab first.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["tab"],
+            "properties": {"tab": {"type": "string"}},
+        },
+    },
+    "inventory.get_load_state": {
+        "description": "Report folder completeness, item readiness, and user-inventory fetch progress.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"folder_id": {"type": "string"}, "item_id": {"type": "string"}},
+        },
+    },
     "inventory.set_sort": {
-        "description": "Set desired inventory panel sort values.",
+        "description": "Set sort flags to the requested values.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -107,27 +141,8 @@ TOOLS = {
             },
         },
     },
-    "inventory.enter_single_folder": {
-        "description": "Enter single-folder view on the default inventory floater.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"folder_id": {"type": "string"}},
-        },
-    },
-    "inventory.leave_single_folder": {
-        "description": "Leave single-folder view on the default inventory floater.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    "inventory.set_view_mode": {
-        "description": "Set the active inventory panel view mode.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["view_mode"],
-            "properties": {"view_mode": {"type": "string"}},
-        },
-    },
     "inventory.select": {
-        "description": "Replace the active inventory panel selection.",
+        "description": "Replace selection. Return the selection the viewer kept.",
         "inputSchema": {
             "type": "object",
             "required": ["object_ids"],
@@ -135,7 +150,7 @@ TOOLS = {
         },
     },
     "inventory.add_to_selection": {
-        "description": "Add objects to the active inventory panel selection.",
+        "description": "Add to selection. Return the selection the viewer kept.",
         "inputSchema": {
             "type": "object",
             "required": ["object_ids"],
@@ -143,30 +158,49 @@ TOOLS = {
         },
     },
     "inventory.remove_from_selection": {
-        "description": "Remove objects from the active inventory panel selection.",
+        "description": "Remove from selection. Return the selection the viewer kept.",
         "inputSchema": {
             "type": "object",
             "required": ["object_ids"],
             "properties": {"object_ids": {"type": "array", "items": {"type": "string"}}},
         },
     },
-    "inventory.get_context_actions": {
-        "description": "Return the live context menu for the current inventory selection.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    "inventory.invoke_context_action": {
-        "description": "Run one inventory context action by its stable ID.",
+    "inventory.open_menu": {
+        "description": "Open the real context, gear, or Add menu for the current selection. Return a menu token.",
         "inputSchema": {
             "type": "object",
-            "required": ["action_id"],
+            "properties": {"menu": {"type": "string"}},
+        },
+    },
+    "inventory.get_context_actions": {
+        "description": "Read the open real menu bound to that token.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["menu_token"],
+            "properties": {"menu_token": {"type": "string"}},
+        },
+    },
+    "inventory.invoke_context_action": {
+        "description": "Commit one enabled item on that bound menu.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["menu_token", "action_id"],
             "properties": {
+                "menu_token": {"type": "string"},
                 "action_id": {"type": "string"},
                 "arguments": {"type": "object"},
             },
         },
     },
+    "inventory.close_menu": {
+        "description": "Close the open menu.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"menu_token": {"type": "string"}},
+        },
+    },
     "inventory.continue_action": {
-        "description": "Continue an inventory action that returned awaiting_input.",
+        "description": "Answer a prompt owned by an inventory command.",
         "inputSchema": {
             "type": "object",
             "required": ["continuation_id"],
@@ -177,35 +211,112 @@ TOOLS = {
         },
     },
     "inventory.rename": {
-        "description": "Rename one inventory object and wait for the stored name.",
+        "description": "Rename one inventory object. Supply the new name.",
         "inputSchema": {
             "type": "object",
             "required": ["object_id", "name"],
-            "properties": {"object_id": {"type": "string"}, "name": {"type": "string"}},
+            "properties": {
+                "object_id": {"type": "string"},
+                "name": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
         },
     },
     "inventory.create_folder": {
-        "description": "Create a folder on the selected parent and return the new UUID.",
+        "description": "Create a folder. Supply the folder name. Optional destination folder.",
         "inputSchema": {
             "type": "object",
             "required": ["name"],
-            "properties": {"name": {"type": "string"}, "parent_id": {"type": "string"}},
+            "properties": {
+                "name": {"type": "string"},
+                "folder_id": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
         },
     },
     "inventory.move": {
-        "description": "Move the bound inventory selection into one folder.",
+        "description": "Move the current selection into the destination folder.",
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
-            "properties": {"folder_id": {"type": "string"}},
+            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
         },
     },
     "inventory.delete": {
-        "description": "Run Delete on the current inventory selection.",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "Delete the current selection.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"arguments": {"type": "object"}},
+        },
+    },
+    "inventory.copy": {
+        "description": "Commit Copy on the current selection.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"arguments": {"type": "object"}},
+        },
+    },
+    "inventory.cut": {
+        "description": "Commit Cut on the current selection.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"arguments": {"type": "object"}},
+        },
+    },
+    "inventory.paste": {
+        "description": "Commit Paste into the destination folder.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["folder_id"],
+            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
+        },
+    },
+    "inventory.paste_link": {
+        "description": "Commit Paste As Link into the destination folder.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["folder_id"],
+            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
+        },
+    },
+    "inventory.create_link": {
+        "description": "Copy the source, then Paste As Link into the destination.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["object_id", "folder_id"],
+            "properties": {
+                "object_id": {"type": "string"},
+                "folder_id": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
+        },
+    },
+    "inventory.protect": {
+        "description": "Commit Protect on a folder.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["folder_id"],
+            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
+        },
+    },
+    "inventory.unprotect": {
+        "description": "Commit Unprotect on a folder.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["folder_id"],
+            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
+        },
+    },
+    "inventory.get_permissions": {
+        "description": "Read modify, copy, and transfer flags. No UI change.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["object_id"],
+            "properties": {"object_id": {"type": "string"}},
+        },
     },
     "inventory.resolve_link": {
-        "description": "Resolve an inventory link without changing viewer state.",
+        "description": "Resolve one inventory link.",
         "inputSchema": {
             "type": "object",
             "required": ["object_id"],
@@ -213,37 +324,44 @@ TOOLS = {
         },
     },
     "session.login": {
-        "description": "Start login through the public reply-bearing connect entry.",
+        "description": "Commit the live Log In button.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.login_state": {
-        "description": "Read the current viewer StartupState.",
+        "description": "Read StartupState.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.wait_ready": {
-        "description": "Wait until the viewer StartupState is STATE_STARTED.",
+        "description": "Wait until the viewer reports STATE_STARTED.",
         "inputSchema": {
             "type": "object",
             "properties": {"timeout_seconds": {"type": "number"}},
         },
     },
     "session.quit": {
-        "description": "Ask Firestorm to quit through the File.Quit path.",
+        "description": "Run File Quit.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    "session.continue_quit": {
+        "description": "Answer ConfirmQuit.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"arguments": {"type": "object"}},
+        },
+    },
     "session.apply_defaults": {
-        "description": "Set Autorespond and Unavailable on and return both values.",
+        "description": "Set Autorespond and Unavailable on. Return both values.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     "notification.list": {
-        "description": "List notifications on one channel.",
+        "description": "List visible notifications.",
         "inputSchema": {
             "type": "object",
             "properties": {"channel": {"type": "string"}},
         },
     },
     "notification.respond": {
-        "description": "Respond to one notification and return the viewer reply.",
+        "description": "Answer a standalone notification. Refuse a prompt owned by inventory or quit.",
         "inputSchema": {
             "type": "object",
             "required": ["uuid", "response"],
@@ -257,12 +375,27 @@ class UnknownOutcome(Exception):
     """A write was sent and no definitive viewer reply arrived."""
 
 
+class OwnedPrompt(Exception):
+    """notification.respond refused a prompt owned by inventory or quit."""
+
+
 def _uuid(value: Any) -> uuid.UUID:
     return uuid.UUID(str(value))
 
 
 def _uuid_list(values: Any) -> list:
     return [_uuid(value) for value in values]
+
+
+def map_viewer_reply(reply: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep viewer result values distinct and add inspect messages from the plan."""
+    mapped = dict(reply)
+    result = mapped.get("result")
+    if result == "completed_partial" and not mapped.get("message"):
+        mapped["message"] = PASTE_PARTIAL_MESSAGE
+    if result == "incomplete" and not mapped.get("message"):
+        mapped["message"] = INCOMPLETE_LIST_MESSAGE
+    return mapped
 
 
 class InventoryMCPServer:
@@ -272,7 +405,7 @@ class InventoryMCPServer:
         leap_port: int,
         stdin: Optional[asyncio.StreamReader] = None,
         stdout: Optional[TextIO] = None,
-        leap_timeout: float = 30.0,
+        leap_timeout: float = 60.0,
     ):
         self._leap_host = leap_host
         self._leap_port = leap_port
@@ -292,6 +425,7 @@ class InventoryMCPServer:
         self._inflight: Dict[Any, asyncio.Task] = {}
         self._write_sent: Dict[Any, bool] = {}
         self._cancelled: set = set()
+        self._owned_prompts: Dict[str, str] = {}
         self.bound_port: Optional[int] = None
         self.listening = asyncio.Event()
 
@@ -355,6 +489,7 @@ class InventoryMCPServer:
         self._app = None
         self._agent = None
         self._notifications = None
+        self._owned_prompts.clear()
         self._slot_held = False
 
     async def _drop_session(self, client: Optional[LEAPClient]) -> None:
@@ -480,6 +615,15 @@ class InventoryMCPServer:
                 }
             except UnknownOutcome:
                 return self._tool_error(request_id, "unknown outcome")
+            except OwnedPrompt as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(exc.args[0], default=str)}],
+                        "structuredContent": exc.args[0],
+                    },
+                }
             except Exception as exc:
                 return self._tool_error(request_id, str(exc))
         return {
@@ -498,6 +642,36 @@ class InventoryMCPServer:
             },
         }
 
+    def _remember_owned_prompt(self, name: str, reply: Dict[str, Any]) -> None:
+        if reply.get("result") != "awaiting_input":
+            if name in {"inventory.continue_action", "session.continue_quit"}:
+                continuation = reply.get("continuation_id")
+                if continuation is not None:
+                    self._owned_prompts.pop(str(continuation), None)
+            return
+        owner = None
+        if name.startswith("inventory."):
+            owner = "inventory"
+        elif name in {"session.quit", "session.continue_quit"}:
+            owner = "quit"
+        if owner is None:
+            return
+        for key in ("continuation_id", "notification_uuid", "uuid"):
+            value = reply.get(key)
+            if value is not None:
+                self._owned_prompts[str(value)] = owner
+
+    def _refuse_owned_prompt(self, notification_id: Any) -> None:
+        owner = self._owned_prompts.get(str(notification_id))
+        if owner is None:
+            return
+        raise OwnedPrompt(
+            {
+                "result": "rejected",
+                "reason": f"prompt owned by {owner}",
+            }
+        )
+
     async def _call_tool(self, request_id: Any, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if (
             self._leap_client is None
@@ -510,26 +684,33 @@ class InventoryMCPServer:
             or self._notifications is None
         ):
             raise RuntimeError("LEAP is unavailable")
+        if name == "notification.respond":
+            self._refuse_owned_prompt(args["uuid"])
         calls: Dict[str, Callable[[], Awaitable[Dict[str, Any]]]] = {
             "inventory.open_panel": lambda: self._inventory.open_panel(),
             "inventory.get_ui_state": lambda: self._inventory.get_ui_state(args.get("max_rows", 100)),
-            "inventory.get_items_info": lambda: self._inventory.get_items_info(_uuid_list(args["item_ids"])),
-            "inventory.get_direct_descendants": lambda: self._inventory.get_direct_descendants(
-                _uuid(args["folder_id"])
+            "inventory.get_root": lambda: self._inventory.get_root(),
+            "inventory.get_items_info": lambda: self._inventory.get_user_items_info(
+                _uuid_list(args["item_ids"])
+            ),
+            "inventory.get_direct_descendants": lambda: self._inventory.get_user_direct_descendants(
+                _uuid(args["folder_id"]),
+                limit=args.get("limit"),
+                cursor=args.get("cursor"),
             ),
             "inventory.expand_folder": lambda: self._inventory.expand_folder(_uuid(args["folder_id"])),
             "inventory.collapse_folder": lambda: self._inventory.collapse_folder(_uuid(args["folder_id"])),
             "inventory.set_filter": lambda: self._inventory.set_filter(args["filter"]),
+            "inventory.set_tab": lambda: self._inventory.set_tab(args["tab"]),
+            "inventory.get_load_state": lambda: self._inventory.get_load_state(
+                folder_id=_uuid(args["folder_id"]) if args.get("folder_id") else None,
+                item_id=_uuid(args["item_id"]) if args.get("item_id") else None,
+            ),
             "inventory.set_sort": lambda: self._inventory.set_sort(
                 sort_by=args.get("sort_by"),
                 folders_always_by_name=args.get("folders_always_by_name"),
                 system_folders_to_top=args.get("system_folders_to_top"),
             ),
-            "inventory.enter_single_folder": lambda: self._inventory.enter_single_folder(
-                _uuid(args["folder_id"]) if args.get("folder_id") else None
-            ),
-            "inventory.leave_single_folder": lambda: self._inventory.leave_single_folder(),
-            "inventory.set_view_mode": lambda: self._inventory.set_view_mode(args["view_mode"]),
             "inventory.select": lambda: self._inventory.select_objects(_uuid_list(args["object_ids"])),
             "inventory.add_to_selection": lambda: self._inventory.add_to_selection(
                 _uuid_list(args["object_ids"])
@@ -537,24 +718,51 @@ class InventoryMCPServer:
             "inventory.remove_from_selection": lambda: self._inventory.remove_from_selection(
                 _uuid_list(args["object_ids"])
             ),
-            "inventory.get_context_actions": lambda: self._inventory.get_context_actions(),
+            "inventory.open_menu": lambda: self._inventory.open_menu(args.get("menu")),
+            "inventory.get_context_actions": lambda: self._inventory.get_context_actions(args["menu_token"]),
             "inventory.invoke_context_action": lambda: self._inventory.invoke_context_action(
-                args["action_id"], args.get("arguments")
+                args["menu_token"], args["action_id"], args.get("arguments")
             ),
+            "inventory.close_menu": lambda: self._inventory.close_menu(args.get("menu_token")),
             "inventory.continue_action": lambda: self._inventory.continue_action(
                 _uuid(args["continuation_id"]), args.get("arguments")
             ),
-            "inventory.rename": lambda: self._inventory.rename_object(_uuid(args["object_id"]), args["name"]),
-            "inventory.create_folder": lambda: self._inventory.create_folder(
-                args["name"], _uuid(args["parent_id"]) if args.get("parent_id") else None
+            "inventory.rename": lambda: self._inventory.rename_object(
+                _uuid(args["object_id"]), args["name"], args.get("arguments")
             ),
-            "inventory.move": lambda: self._inventory.move_objects(_uuid(args["folder_id"])),
-            "inventory.delete": lambda: self._inventory.delete_selection(),
+            "inventory.create_folder": lambda: self._inventory.create_folder(
+                args["name"],
+                _uuid(args["folder_id"]) if args.get("folder_id") else None,
+                args.get("arguments"),
+            ),
+            "inventory.move": lambda: self._inventory.move_objects(
+                _uuid(args["folder_id"]), args.get("arguments")
+            ),
+            "inventory.delete": lambda: self._inventory.delete_selection(args.get("arguments")),
+            "inventory.copy": lambda: self._inventory.copy_selection(args.get("arguments")),
+            "inventory.cut": lambda: self._inventory.cut_selection(args.get("arguments")),
+            "inventory.paste": lambda: self._inventory.paste_into(
+                _uuid(args["folder_id"]), args.get("arguments")
+            ),
+            "inventory.paste_link": lambda: self._inventory.paste_link_into(
+                _uuid(args["folder_id"]), args.get("arguments")
+            ),
+            "inventory.create_link": lambda: self._inventory.create_link(
+                _uuid(args["object_id"]), _uuid(args["folder_id"]), args.get("arguments")
+            ),
+            "inventory.protect": lambda: self._inventory.protect_folder(
+                _uuid(args["folder_id"]), args.get("arguments")
+            ),
+            "inventory.unprotect": lambda: self._inventory.unprotect_folder(
+                _uuid(args["folder_id"]), args.get("arguments")
+            ),
+            "inventory.get_permissions": lambda: self._inventory.get_permissions(_uuid(args["object_id"])),
             "inventory.resolve_link": lambda: self._inventory.resolve_link(_uuid(args["object_id"])),
-            "session.login": lambda: self._login.click_connect(),
+            "session.login": lambda: self._login.commit_login(),
             "session.login_state": lambda: self._startup.get_startup_state(),
             "session.wait_ready": lambda: self._wait_ready(args.get("timeout_seconds", 120)),
             "session.quit": lambda: self._app.user_quit(),
+            "session.continue_quit": lambda: self._app.continue_quit(args.get("arguments")),
             "session.apply_defaults": lambda: self._agent.apply_session_defaults(),
             "notification.list": lambda: self._notifications.list_channel_notifications(
                 args.get("channel", "Visible")
@@ -571,8 +779,11 @@ class InventoryMCPServer:
                 self._write_sent[request_id] = True
             timeout = self._leap_timeout
             if name == "session.wait_ready":
-                timeout = None
-            return await asyncio.wait_for(result, timeout=timeout)
+                timeout = self._wait_ready_timeout(args.get("timeout_seconds", 120))
+            reply = await asyncio.wait_for(result, timeout=timeout)
+            mapped = map_viewer_reply(reply)
+            self._remember_owned_prompt(name, mapped)
+            return mapped
         except asyncio.TimeoutError as exc:
             if name in WRITE_TOOLS:
                 raise UnknownOutcome("unknown outcome") from exc
@@ -580,32 +791,30 @@ class InventoryMCPServer:
         except asyncio.CancelledError:
             raise
         except Exception:
-            if name in WRITE_TOOLS and (self._leap_client is None or not self._leap_client.connected):
+            if (
+                name in WRITE_TOOLS
+                and self._write_sent.get(request_id)
+                and (self._leap_client is None or not self._leap_client.connected)
+            ):
                 raise UnknownOutcome("unknown outcome")
             raise
 
-    async def _wait_ready(self, timeout_seconds: Any) -> Dict[str, Any]:
+    def _wait_ready_timeout(self, timeout_seconds: Any) -> float:
+        timeout = self._parse_wait_timeout(timeout_seconds)
+        return max(self._leap_timeout, timeout + 5.0)
+
+    def _parse_wait_timeout(self, timeout_seconds: Any) -> float:
         try:
             timeout = float(timeout_seconds)
         except (TypeError, ValueError) as exc:
             raise ValueError("timeout_seconds must be a number") from exc
         if timeout <= 0 or timeout > 300:
             raise ValueError("timeout_seconds must be greater than 0 and at most 300")
-        deadline = asyncio.get_running_loop().time() + timeout
-        last: Dict[str, Any] = {}
-        while True:
-            last = await asyncio.wait_for(self._startup.get_startup_state(), timeout=self._leap_timeout)
-            if last.get("state") == "STATE_STARTED":
-                ready = dict(last)
-                ready["result"] = "completed"
-                return ready
-            if asyncio.get_running_loop().time() >= deadline:
-                return {
-                    "result": "rejected",
-                    "state": last.get("state"),
-                    "reason": "timeout",
-                }
-            await asyncio.sleep(0.5)
+        return timeout
+
+    async def _wait_ready(self, timeout_seconds: Any) -> Dict[str, Any]:
+        timeout = self._parse_wait_timeout(timeout_seconds)
+        return await self._startup.wait_ready(timeout)
 
     async def _write_message(self, message: Dict[str, Any]) -> None:
         payload = json.dumps(message, separators=(",", ":"), default=str) + "\n"
