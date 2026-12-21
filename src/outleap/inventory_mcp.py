@@ -420,6 +420,7 @@ class InventoryMCPServer:
         self._inflight: Dict[Any, asyncio.Task] = {}
         self._write_sent: Dict[Any, bool] = {}
         self._cancelled: set = set()
+        self._accepted: set = set()
         self._owned_prompts: Dict[str, str] = {}
         self.bound_port: Optional[int] = None
         self.listening = asyncio.Event()
@@ -594,6 +595,7 @@ class InventoryMCPServer:
                 }
             )
             return
+        self._accepted.add(request_id)
         task = asyncio.create_task(self._run_request(request))
         pending.add(task)
         task.add_done_callback(pending.discard)
@@ -607,6 +609,8 @@ class InventoryMCPServer:
             request_id = params.get("requestId")
             if not isinstance(request_id, (str, int)):
                 return
+            if request_id not in self._accepted and request_id not in self._inflight:
+                return
             self._cancelled.add(request_id)
             task = self._inflight.get(request_id)
             if task is not None:
@@ -618,6 +622,7 @@ class InventoryMCPServer:
         request_id = request.get("id")
         if request_id in self._cancelled:
             self._cancelled.discard(request_id)
+            self._accepted.discard(request_id)
             return
         self._inflight[request_id] = asyncio.current_task()
         self._write_sent[request_id] = False
@@ -634,6 +639,7 @@ class InventoryMCPServer:
             self._inflight.pop(request_id, None)
             self._write_sent.pop(request_id, None)
             self._cancelled.discard(request_id)
+            self._accepted.discard(request_id)
         if response is not None:
             await self._write_message(response)
 
@@ -719,6 +725,7 @@ class InventoryMCPServer:
                     "folder changed",
                     "clipboard changed",
                     "answer is empty",
+                    "answer does not select a prompt button",
                     "option is out of range",
                 }:
                     return
@@ -863,7 +870,7 @@ class InventoryMCPServer:
         except asyncio.TimeoutError as exc:
             if name in WRITE_TOOLS:
                 raise UnknownOutcome("unknown outcome") from exc
-            raise
+            raise RuntimeError("LEAP request timed out") from exc
         except asyncio.CancelledError:
             raise
         except Exception:

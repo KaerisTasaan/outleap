@@ -543,6 +543,38 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         response = await self._recv()
         self.assertEqual(42, response["id"])
 
+    async def test_late_cancel_does_not_block_reused_id(self):
+        await self._send({"jsonrpc": "2.0", "id": 5, "method": "ping"})
+        first = await self._recv()
+        self.assertEqual(5, first["id"])
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": {"requestId": 5},
+            }
+        )
+        await self._send({"jsonrpc": "2.0", "id": 5, "method": "ping"})
+        second = await self._recv()
+        self.assertEqual(5, second["id"])
+        self.assertEqual({}, second["result"])
+
+    async def test_read_timeout_has_message(self):
+        viewer = await self._connect_viewer()
+        self.server._leap_timeout = 0.2
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 52,
+                "method": "tools/call",
+                "params": {"name": "inventory.get_root", "arguments": {}},
+            }
+        )
+        await asyncio.wait_for(_read_leap(viewer.reader), timeout=2)
+        response = await asyncio.wait_for(self.stdout.lines.get(), timeout=2)
+        self.assertTrue(response["result"]["isError"])
+        self.assertEqual("LEAP request timed out", response["result"]["content"][0]["text"])
+
     async def test_cancel_before_start_skips_write(self):
         viewer = await self._connect_viewer()
         request = {

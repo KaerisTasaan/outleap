@@ -41,7 +41,7 @@ Lifetime:
 - Close MCP while Firestorm stays up. The stock agent does not dial again. Start Firestorm again after MCP listens.
 - One Firestorm run and one MCP listen form one LEAP session.
 
-Each MCP tool calls one Outleap wrapper and returns the viewer reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership.
+Each MCP tool calls one Outleap wrapper and returns the viewer reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership. A late cancel for a finished request does not block a later request with the same id. A read timeout returns `LEAP request timed out`.
 
 MCP tools:
 
