@@ -25,6 +25,8 @@ WRITE_TOOLS = {
     "inventory.collapse_folder",
     "inventory.set_filter",
     "inventory.set_sort",
+    "inventory.enter_single_folder",
+    "inventory.leave_single_folder",
     "inventory.set_view_mode",
     "inventory.select",
     "inventory.add_to_selection",
@@ -104,6 +106,17 @@ TOOLS = {
                 "system_folders_to_top": {"type": "boolean"},
             },
         },
+    },
+    "inventory.enter_single_folder": {
+        "description": "Enter single-folder view on the default inventory floater.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"folder_id": {"type": "string"}},
+        },
+    },
+    "inventory.leave_single_folder": {
+        "description": "Leave single-folder view on the default inventory floater.",
+        "inputSchema": {"type": "object", "properties": {}},
     },
     "inventory.set_view_mode": {
         "description": "Set the active inventory panel view mode.",
@@ -512,6 +525,10 @@ class InventoryMCPServer:
                 folders_always_by_name=args.get("folders_always_by_name"),
                 system_folders_to_top=args.get("system_folders_to_top"),
             ),
+            "inventory.enter_single_folder": lambda: self._inventory.enter_single_folder(
+                _uuid(args["folder_id"]) if args.get("folder_id") else None
+            ),
+            "inventory.leave_single_folder": lambda: self._inventory.leave_single_folder(),
             "inventory.set_view_mode": lambda: self._inventory.set_view_mode(args["view_mode"]),
             "inventory.select": lambda: self._inventory.select_objects(_uuid_list(args["object_ids"])),
             "inventory.add_to_selection": lambda: self._inventory.add_to_selection(

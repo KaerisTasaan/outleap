@@ -911,6 +911,17 @@ class LLInventoryAPI(LEAPAPIWrapper):
             payload["system_folders_to_top"] = system_folders_to_top
         return _response_handler(self._client.command(self._pump_name, "setSort", payload))
 
+    def enter_single_folder(self, folder_id: Optional[uuid.UUID] = None) -> Awaitable[Dict]:
+        """Enter single-folder view on the default inventory floater."""
+        payload: Dict = {}
+        if folder_id is not None:
+            payload["folder_id"] = folder_id
+        return _response_handler(self._client.command(self._pump_name, "enterSingleFolder", payload))
+
+    def leave_single_folder(self) -> Awaitable[Dict]:
+        """Leave single-folder view on the default inventory floater."""
+        return _response_handler(self._client.command(self._pump_name, "leaveSingleFolder", {}))
+
     def set_view_mode(self, view_mode: str) -> Awaitable[Dict]:
         """Set the active inventory panel view mode."""
         return _response_handler(

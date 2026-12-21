@@ -348,6 +348,13 @@ class TestWrappers(BaseClientTest):
             (lambda: inventory_api.move_objects(folder_id), "moveObjects", {"folder_id": folder_id}),
             (lambda: inventory_api.delete_selection(), "deleteSelection", {}),
             (lambda: inventory_api.open_panel(), "openPanel", {}),
+            (lambda: inventory_api.enter_single_folder(), "enterSingleFolder", {}),
+            (
+                lambda: inventory_api.enter_single_folder(folder_id),
+                "enterSingleFolder",
+                {"folder_id": folder_id},
+            ),
+            (lambda: inventory_api.leave_single_folder(), "leaveSingleFolder", {}),
             (lambda: inventory_api.get_items_info([object_id]), "getItemsInfo", {"item_ids": [object_id]}),
             (
                 lambda: inventory_api.get_direct_descendants(folder_id),
