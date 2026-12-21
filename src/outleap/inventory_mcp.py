@@ -567,18 +567,32 @@ class InventoryMCPServer:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
+    @staticmethod
+    def _valid_request_id(value: Any) -> bool:
+        return isinstance(value, (str, int)) and not isinstance(value, bool)
+
     async def _dispatch_line(self, request: Any, pending: set) -> None:
+        request_id = request.get("id") if isinstance(request, dict) else None
         if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
             await self._write_message(
                 {
                     "jsonrpc": "2.0",
-                    "id": request.get("id") if isinstance(request, dict) else None,
+                    "id": request_id if self._valid_request_id(request_id) else None,
                     "error": {"code": -32600, "message": "Invalid Request"},
                 }
             )
             return
         if "id" not in request:
             await self._handle_notification(request)
+            return
+        if not self._valid_request_id(request_id):
+            await self._write_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "Invalid Request"},
+                }
+            )
             return
         task = asyncio.create_task(self._run_request(request))
         pending.add(task)

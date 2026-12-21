@@ -24,7 +24,7 @@ This `fork` branch adds typed inventory LEAP wrappers and the stdio MCP server `
 
 ## Inventory MCP
 
-`firestorm-inventory-mcp` speaks newline-delimited UTF-8 JSON-RPC on stdio. Each message is one JSON object and one newline. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process.
+`firestorm-inventory-mcp` speaks newline-delimited UTF-8 JSON-RPC on stdio. Each message is one JSON object and one newline. A request `id` must be a string or a number. Any other `id` type returns Invalid Request with `id` null. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process.
 
 Start order:
 

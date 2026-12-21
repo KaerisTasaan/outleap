@@ -579,6 +579,19 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(response["result"]["isError"])
         self.assertEqual("unavailable", response["result"]["structuredContent"]["error"])
 
+    async def test_array_or_object_id_is_invalid_request(self):
+        await self._send({"jsonrpc": "2.0", "id": [], "method": "ping"})
+        array_reply = await self._recv()
+        self.assertIsNone(array_reply["id"])
+        self.assertEqual(-32600, array_reply["error"]["code"])
+        await self._send({"jsonrpc": "2.0", "id": {"n": 1}, "method": "ping"})
+        object_reply = await self._recv()
+        self.assertIsNone(object_reply["id"])
+        self.assertEqual(-32600, object_reply["error"]["code"])
+        await self._send({"jsonrpc": "2.0", "id": 48, "method": "ping"})
+        response = await self._recv()
+        self.assertEqual(48, response["id"])
+
     async def test_owned_prompt_matches_uuid_without_hyphens(self):
         viewer = await self._connect_viewer()
         continuation = str(uuid.uuid4())
