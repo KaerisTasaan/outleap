@@ -2,11 +2,11 @@
 
 This file is the design plan for inventory control of Firestorm through LEAP, and for the MCP server that calls that LEAP surface.
 
-Firestorm speaks LEAP. MCP lives only in this Outleap fork. The two names stay in their own layers.
+MCP intent stays the goal. An agent manages inventory and session without desktop clicks. This plan replaces the earlier plan.
 
 ## Purpose
 
-An agent that must act in Firestorm uses MCP tools. Those tools call Outleap. Outleap sends LEAP commands. Firestorm runs the command on the viewer and returns one LEAP reply.
+An agent uses MCP tools. Those tools call Outleap. Outleap sends LEAP commands. Firestorm runs the command on the existing viewer path and returns one LEAP reply.
 
 Desktop clicks stay out of the operation path.
 
@@ -28,15 +28,32 @@ The agent can:
 
 Later context menu commands use the same list and invoke path.
 
+## Constraint
+
+This code may later be contributed. Fork updates must stay cheap.
+
+- Change core viewer code as little as possible.
+- A core change needs a stated reason.
+- LEAP listener code may grow when the change is additive.
+- Shared user paths stay as they are: Delete confirm, right-click, paste, create, rename, login button body.
+- MCP tools do the job an agent needs. Complexity stays in the layer that already owns it.
+
+## Verdict
+
+The MCP intent can be met with additive LEAP work and a short list of small viewer adapters.
+
+The current Firestorm ops branch fails the constraint. It rewrites list Delete confirm, changes right-click menu prepare, and runs move, create, and gallery rename through model writes.
+
 ## Layers
 
 | Layer | Owns | Leaves alone |
 | --- | --- | --- |
-| Firestorm C++ | LEAP pumps, LLSD commands, inventory panel, session | MCP, JSON-RPC, Supergateway, tool names |
-| LEAP protocol | `length:payload` frames, map with `pump` and `data` | MCP, inventory policy, reconnect |
-| Outleap LEAP client | Frame read and write, `reqid`, typed wrappers | MCP tool names, viewer mutation rules |
-| `outleap-agent` | Copy LEAP bytes between viewer stdio and TCP 9063 | MCP methods, inventory rules, redial |
-| `inventory_mcp.py` | MCP stdio tools, one `LEAPClient`, wrapper calls | LEAP framing, LLSD parse |
+| Firestorm viewer | Panel, menus, confirms, inventory mutation | LEAP, MCP |
+| Firestorm LEAP listeners | New pumps, replies, waits, continuations | Viewer policy |
+| LEAP protocol | `length:payload` frames, `pump` and `data` | Inventory policy |
+| Outleap | Frame read and write, `reqid`, typed wrappers | MCP tool names, viewer rules |
+| `outleap-agent` | Byte copy between viewer stdio and TCP 9063 | MCP, redial |
+| MCP | Stdio JSON-RPC, tool schemas, one LEAP session | LEAP framing, inventory rules |
 | Supergateway | HTTP transit to the MCP stdio child | LEAP, inventory policy |
 
 Firestorm C++ has no MCP types, files, or method names.
@@ -45,271 +62,184 @@ Firestorm C++ has no MCP types, files, or method names.
 
 `indra/llcommon/llleap.cpp` stays unchanged.
 
-Firestorm writes the hello and later replies as binary LLSD. Each frame is a decimal length, a colon, and the payload. Outleap reads that frame with `readuntil` and `readexactly`, then parses binary or notation LLSD. Outleap writes notation LLSD. Firestorm parses child stdout with `LLSDNotationParser` and requires `pump` and `data`.
-
-A command that expects a reply carries `reply` and `reqid`. Each request returns one result: `completed`, `rejected`, `awaiting_input`, `unsupported`, or `stale`. A continuation is a new request with its own reply.
+Firestorm writes binary LLSD frames. Outleap writes notation LLSD. Each request that expects a reply carries `reply` and `reqid`. Each request returns one result. A continuation is a new request.
 
 `LEAPClient` matches the future by `reqid`. If that future is already done, Outleap ignores the late reply.
 
 ## MCP transport
 
-The MCP server reads and writes newline-delimited UTF-8 JSON-RPC on stdio. Each message is one JSON object and one newline. Stdout writes stay serial. The server handles initialize, notifications, and cancellation. Request errors and tool errors stay distinct. MCP keeps stdin readable while a LEAP call is pending.
-
-Supergateway accepts HTTP and talks stdio to this process. The MCP process does not speak HTTP.
-
-## Processes
-
-Four processes take part:
-
-1. Supergateway
-2. `firestorm-inventory-mcp`
-3. Firestorm
-4. `outleap-agent`
-
-MCP listens on TCP 9063 before Firestorm starts. Stock `outleap-agent` dials 9063 once, then reads the viewer hello. Firestorm starts that child once per viewer run, from `LeapCommand`. Firestorm talks LEAP to that child. MCP is the TCP peer of the agent.
-
-## Process lifetime
-
-Close Firestorm while MCP stays up. Firestorm cleanup deletes `LLLeap` instances. Destroying the attached `LLProcess` kills the agent child. MCP sees TCP end, clears that client on `shutdown_event`, and keeps listen. The next Firestorm run can connect.
-
-Close MCP while Firestorm stays up. MCP closes the TCP socket. Stock `agent.py` sees TCP EOF on one forwarder. Viewer stdin stays open, so `asyncio.gather` keeps the agent process alive. The agent does not dial again. Firestorm does not start a second LEAP child. The agent process dies when Firestorm exits. A new MCP listen has no agent that will connect. Start Firestorm again after MCP listens.
-
-Stop MCP while Firestorm stays up. The run must show three facts: the TCP session ends, the agent process stays up, and a new MCP listen does not attach.
-
-Start Firestorm before MCP listens. Stock agent dial fails. That viewer run has no LEAP session on 9063.
-
-Close one HTTP client session while Supergateway keeps the MCP child. The MCP process stays up. The LEAP session stays up.
-
-Stop Supergateway and lose the MCP child while Firestorm stays up. This matches a close of MCP. Start Firestorm again after the new MCP listens.
-
-One Firestorm run and one MCP listen form one LEAP session.
-
-## Session
-
-MCP reserves the single client slot before it awaits the hello. MCP holds that `LEAPClient` for the viewer run.
-
-| Event | MCP action |
-| --- | --- |
-| Handshake fails | Close that TCP session. Clear the slot. Leave listen up. |
-| Handshake succeeds and the slot is free | Install this client and the Outleap wrappers in one step. |
-| A second connection arrives while the slot is held | Disconnect the new connection. |
-| The owning client shuts down | Clear only that session. Fail in-flight calls. |
-
-`agent.py` returns to `origin/master`. The hello is decoded, enriched with process id and args, and written again. Later frames stay byte copies.
-
-## Calls
-
-Each MCP tool calls one Outleap wrapper. The wrapper sends one LEAP command. MCP returns the viewer reply. If no client is connected, the tool fails at once.
-
-If a write was sent and no definitive reply arrives, MCP reports that the outcome is unknown. MCP does not send the write again.
-
-## Panel target
-
-Commands act on the default inventory floater. `LLFloaterSidePanelContainer::findPanel` with no key returns that floater. A folder opened with Open in new window is a typed inventory instance. LEAP does not drive that instance.
-
-The reply names `single_folder_mode`, the single-folder root when that mode is on, the active tab, and the Combination half that owns the selection. List and gallery keep separate menus and separate selection. A hidden or unloaded target is rejected.
-
-## Single-folder view, sort, and view mode
-
-The default inventory floater starts in multi-folder view. `mSingleFolderMode` is false. List, Gallery, and Combination are hidden in that mode. `inventory.open_panel` opens the default floater. It does not enter or leave single-folder view.
-
-Single-folder view is a panel mode. The floater view-mode button calls `onViewModeClick`, which sets the root from the current selection and calls `toggleViewMode`. LEAP enter and leave are one-way. They change mode only when the default floater is not already in the requested mode. LEAP does not call `newFolderWindow`.
-
-LEAP `enterSingleFolder` takes optional `folder_id`. The listener passes a null `LLUUID` when `folder_id` is missing. `enterInventoryPanelSingleFolder` treats a null UUID as the `onViewModeClick` selection rule only when it enters from multi-folder view. LEAP `leaveSingleFolder` takes no folder argument.
-
-| Tool | Rule |
-| --- | --- |
-| `inventory.enter_single_folder` | Enter single-folder view on the default floater. Optional `folder_id` sets the root. If the floater is in multi-folder view and `folder_id` is absent, use the same selection rule as `onViewModeClick`. If the floater is already in single-folder view and `folder_id` is present, set that root. If it is already in single-folder view and `folder_id` is absent, return the current state. |
-| `inventory.leave_single_folder` | Leave single-folder view on the default floater. If the floater is already in multi-folder view, return the current state. |
-
-`getInventoryPanelState` always reports `single_folder_mode`. When that flag is true, the reply holds `single_folder_root` and `view_mode`. `view_mode` is List, Gallery, or Combination. When `single_folder_mode` is false, the reply omits `view_mode` and `single_folder_root`.
-
-Sort and view mode use the panel gear menu.
-
-- Sort by Name and Sort by Most Recent are alternatives.
-- Sort Folders Always by Name and Sort System Folders to Top are independent flags.
-- Sort System Folders to Top is hidden in single-folder view.
-- View mode is List, Gallery, or Combination. Those items appear in single-folder view.
-- `inventory.set_view_mode` returns `rejected` while `single_folder_mode` is false. The agent enters single-folder view first.
-
-The LEAP sort command takes desired values. The two flag items do not toggle through LEAP. A public panel adapter applies the change. `setSortBy` stays protected.
-
-## Context menu
-
-List inventory builds `menu_inventory.xml` and filters it with the folder-view menu prepare path. Gallery builds `menu_gallery_inventory.xml`. Gallery menu create needs the selected UUIDs set first. Combination uses the half that owns the selection.
-
-`getContextActions` builds that live menu and returns stable action IDs scoped to the surface and submenu path, plus label, enabled, visible, and required arguments. Callback function and parameter stay private.
-
-`invokeContextAction` rebuilds the menu, rechecks visible, enabled, and selection, then runs the same handler. An action that opens a confirm, a rename field, or another floater returns `awaiting_input` with a continuation ID bound to the original surface and UUIDs. An action with no wired completion path returns `unsupported`.
-
-Adding a later command means wiring that completion path. Protocol, transport, and session stay unchanged.
-
-## Named write tools
-
-| Tool | Rule |
-| --- | --- |
-| `inventory.delete` | Run Delete on the current selection of the owning surface. Bind the original UUIDs. If a confirm opens, return `awaiting_input`. |
-| `inventory.rename` | Start the surface rename path and supply the new name. Reply after the stored name matches. |
-| `inventory.create_folder` | Run New Folder on the selected parent and supply the name. Wait for the create callback. Reply with the new folder UUID. |
-| `inventory.move` | Use the same destination checks as paste. Move the bound selection into the named folder. Reply per target. |
-
-List Delete confirm reads the live list selection unless the command binds the original UUIDs. The continuation rejects a stale confirm. Gallery confirm already captures UUIDs. Worn-item removal can finish in a later callback. The continuation reply waits for that finish.
-
-Shipped `LLNotifications.respond` sends no reply. Firestorm adds a reply-bearing respond command. MCP exposes notification list and respond tools.
-
-## Write reply
-
-`LLEventAPI::Response` sends the reply when the object is destroyed. Async work keeps that `Response` alive until the viewer state for that request is known. A local parent match is the viewer model state after the command. The reply says so.
-
-| Result | Meaning |
-| --- | --- |
-| `completed` | The viewer finished the action. The reply holds the current viewer state. |
-| `rejected` | The target, selection, or enable check failed. No write ran. |
-| `awaiting_input` | A confirm or field is open. The reply holds the continuation ID and the prompt. |
-| `unsupported` | The menu item exists. This change has no completion path for it yet. |
-| `stale` | The bound selection or surface no longer matches. |
-
-## Session tools
-
-| Tool | Rule |
-| --- | --- |
-| `session.login` | Call a public reply-bearing login entry. `FSPanelLogin::onClickConnect` stays private. Reply started or rejected. |
-| `session.login_state` | Read `StartupState`. `getStateTable` returns enum names only. |
-| `session.quit` | Call the File.Quit path, `userQuit`. If ConfirmQuit opens, return `awaiting_input`. Exit is proved when the LEAP session ends. |
-| `session.apply_defaults` | Read live Autorespond and Unavailable. Set both on. Return both values. Do not toggle. |
+MCP reads and writes newline-delimited UTF-8 JSON-RPC on stdio. Supergateway accepts HTTP and talks stdio to this process.
 
 ## MCP tools
 
-These names exist only in `inventory_mcp.py`:
+MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP returns the viewer reply. After a write, MCP returns that one reply. A failed write stays failed.
 
-- `inventory.open_panel`
-- `inventory.get_ui_state`
-- `inventory.get_items_info`
-- `inventory.get_direct_descendants`
-- `inventory.expand_folder`
-- `inventory.collapse_folder`
-- `inventory.set_filter`
-- `inventory.set_sort`
-- `inventory.enter_single_folder`
-- `inventory.leave_single_folder`
-- `inventory.set_view_mode`
-- `inventory.select`
-- `inventory.add_to_selection`
-- `inventory.remove_from_selection`
-- `inventory.get_context_actions`
-- `inventory.invoke_context_action`
-- `inventory.continue_action`
-- `inventory.rename`
-- `inventory.create_folder`
-- `inventory.move`
-- `inventory.delete`
-- `inventory.resolve_link`
-- `session.login`
-- `session.login_state`
-- `session.quit`
-- `session.apply_defaults`
-- `notification.list`
-- `notification.respond`
-
-## Firestorm C++ rename
-
-The current Firestorm fork added MCP names to C++. The change removes them.
-
-| Current fork name | Replacement |
+| Tool | Role |
 | --- | --- |
-| `llinventorymcpcontract.h` | Remove. Put bounds next to the LEAP listener if a bound is still needed. |
-| `LLInventoryMCP` | Remove. |
-| `getInventoryMCPState` | `getInventoryPanelState` |
-| `setInventoryMCPExpansion` | `setInventoryPanelExpansion` |
-| `setInventoryMCPSelection` | `setInventoryPanelSelection` |
-| `setInventoryMCPFilter` | `setInventoryPanelFilter` |
-| `setInventoryMCPSort` | `setInventoryPanelSort` |
-| `setInventoryMCPViewMode` | `setInventoryPanelViewMode` |
-| `ensureInventoryMCPObject` | `ensureInventoryPanelObject` |
-| `renameInventoryMCPObject` | `renameInventoryPanelObject` |
-| `createInventoryMCPFolder` | `createInventoryPanelFolder` |
-| `moveInventoryMCPObject` | `moveInventoryPanelSelection` |
-| `deleteInventoryMCPObject` | `deleteInventoryPanelSelection` |
-| `mInventoryMCPStateVersion` | `mInventoryPanelStateVersion` |
-| `mInventoryMCPPanelToken` | Remove, or rename with no MCP word. |
-| `mInventoryMCPSessionID` | Remove, or rename with no MCP word. |
+| `inventory.open_panel` | Open the default inventory floater. |
+| `inventory.get_ui_state` | Bounded panel state. |
+| `inventory.get_items_info` | Model info for given UUIDs. |
+| `inventory.get_direct_descendants` | Direct children of one folder. |
+| `inventory.expand_folder` | Expand one folder. |
+| `inventory.collapse_folder` | Collapse one folder. |
+| `inventory.set_filter` | Set the panel filter. |
+| `inventory.set_sort` | Set sort flags to the requested values. |
+| `inventory.enter_single_folder` | Enter single-folder view. Optional `folder_id`. |
+| `inventory.leave_single_folder` | Leave single-folder view. |
+| `inventory.set_view_mode` | Set List, Gallery, or Combination. Rejected in multi-folder view. |
+| `inventory.select` | Replace selection. |
+| `inventory.add_to_selection` | Add to selection. |
+| `inventory.remove_from_selection` | Remove from selection. |
+| `inventory.get_context_actions` | List the live menu for the current surface. |
+| `inventory.invoke_context_action` | Run one live menu item. |
+| `inventory.continue_action` | Answer a prompt owned by an inventory command. |
+| `inventory.rename` | Named shortcut. Supply the new name. |
+| `inventory.create_folder` | Named shortcut. Supply the folder name. |
+| `inventory.move` | Named shortcut. Supply the destination folder. |
+| `inventory.delete` | Named shortcut. Delete the current selection. |
+| `inventory.resolve_link` | Resolve one inventory link. |
+| `session.login` | Start login from the Firestorm login panel. |
+| `session.login_state` | Read `StartupState`. |
+| `session.wait_ready` | Wait until the viewer reports `STATE_STARTED`. |
+| `session.quit` | Run File Quit. |
+| `session.continue_quit` | Answer `ConfirmQuit`. |
+| `session.apply_defaults` | Set Autorespond and Unavailable on. Return both values. |
+| `notification.list` | List visible notifications. |
+| `notification.respond` | Answer a standalone notification. |
 
-## Change list
+Named write tools save agent tokens. They still run the same viewer path as the matching menu command.
 
-### Unchanged
+`session.wait_ready` is one viewer wait on `StartupState`.
 
-- `indra/llcommon/llleap.cpp`
-- `src/outleap/protocol.py`
-- `src/outleap/bridge.py`
-- `src/outleap/scripts/agent.py` after restore to `origin/master`
+Quit confirm uses `session.continue_quit`. Inventory confirms use `inventory.continue_action`. `notification.respond` stays for prompts that those two tools do not own.
 
-### phoenix-firestorm
+## Write reply
 
-`llinventorylistener.h` and `.cpp`. Pump name stays `LLInventory`. Handler form is `void name(const LLSD& data)`.
-
-- Keep shipped reads and `resolveLink`
-- Change `getUIState`, `setFilter`, `setSort`, `setViewMode`, `getContextActions`
-- Add `selectObjects`, `addToSelection`, `removeFromSelection`, `invokeContextAction`, `continueAction`, `moveObjects`, `deleteSelection`, `openPanel`, `enterSingleFolder`, `leaveSingleFolder`
-- Remove `selectObject` and `deleteObject`
-
-`llpanelmaininventory.h` and `.cpp`:
-
-- `LLSD getInventoryPanelState(unsigned max_rows) const;` Always report `single_folder_mode`. Report `view_mode` and `single_folder_root` only in single-folder view.
-- `bool setInventoryPanelExpansion(const LLUUID&, bool);`
-- `bool setInventoryPanelSelection(const uuid_vec_t&);`
-- `bool addInventoryPanelSelection(const uuid_vec_t&);`
-- `bool removeInventoryPanelSelection(const uuid_vec_t&);`
-- `void setInventoryPanelFilter(const std::string&);`
-- `void setInventoryPanelSort(const LLSD& desired);`
-- `bool enterInventoryPanelSingleFolder(const LLUUID& folder_id);` A null UUID uses the `onViewModeClick` selection rule only when entering from multi-folder view.
-- `bool leaveInventoryPanelSingleFolder();`
-- `bool setInventoryPanelViewMode(const std::string&);`
-- `LLSD getInventoryPanelContextActions();`
-- `LLSD invokeInventoryPanelAction(const std::string&, const LLSD&);`
-- `LLSD continueInventoryPanelAction(const LLUUID&, const LLSD&);`
-- `LLSD moveInventoryPanelSelection(const LLUUID& folder_id);`
-- `LLSD deleteInventoryPanelSelection();`
-
-Other Firestorm files:
-
-- `llinventorypanel`: `LLMenuGL* prepareInventoryContextMenu();`
-- `llfolderview`: menu prepare with no mouse event, or keep that work in the panel
-- `llinventorygallery` and `llinventorygallerymenu`: set menu UUIDs, then `createMenu()`
-- `llinventoryfunctions`: bind delete confirm to captured UUIDs
-- `llappviewerlistener`: `void userQuit(const LLSD& event);`
-- `fspanellogin` and `llpanelloginlistener`: public reply-bearing connect
-- `llagentlistener`: `void applySessionDefaults(const LLSD& data);`
-- `llnotificationslistener`: `void respondWithReply(const LLSD& params) const;`
-- `llstartuplistener`: keep `postStartupState` and `StartupState`
-
-### outleap
-
-- `client.py`: `handle_message` ignores a reply whose future is done
-- `api_wrappers.py`: LEAP wrappers for the listener and session ops. No MCP tool names
-- `inventory_mcp.py`: newline JSON-RPC, raw `LEAPProtocol`, slot reserve before hello, stdin watch during a pending call, slot clear on `shutdown_event`
-- Remove from MCP: `PrefixReader`, Content-Length frames, poll loops, mouse login, status toggles
-- Tests: newline frames, wrapper signatures, late duplicate reply, viewer relaunch, MCP stop ends TCP and leaves the agent process up, a new MCP listen does not attach, stdin EOF during a call, selection change before delete confirm
-- `README.md`: stdio MCP, start order, lifetime. After MCP stop, say that the agent process stays up until Firestorm exits.
-
-## Current layer breaks
-
-| Break | Required change |
+| Result | Meaning |
 | --- | --- |
-| MCP uses Content-Length frames | Use newline-delimited JSON-RPC on stdio. |
-| MCP peeks the first TCP byte and wraps `PrefixReader` | Pass the raw stream to `LEAPProtocol`. |
-| `agent.py` redials and swallows stream errors | Restore `origin/master`. |
-| MCP polls inventory after a write | Call the Outleap wrapper once. Return the viewer reply. |
-| Write handlers reply before create and rename finish | Send the LEAP reply after the viewer inventory state is updated. |
-| Delete removes one empty folder | Run context menu Delete on the current selection. |
-| `getContextActions` returns a fixed five-item list | Read the live panel context menu. |
-| Firestorm C++ uses MCP names | Use LEAP and inventory panel names. |
-| `set_view_mode` rejects in multi-folder view, and no tool enters single-folder view | Add enter and leave single-folder tools on the default floater. Report `single_folder_mode`. |
-| Lifetime text omits the agent process after MCP stop | State that MCP stop ends TCP, the agent process stays up, and the agent dies when Firestorm exits. |
+| `completed` | The viewer finished the action. The reply holds the observed local state. |
+| `dispatched` | The menu handler ran. That action has no completion signal. |
+| `rejected` | The target, selection, or enable check failed. No write ran. |
+| `awaiting_input` | A confirm or field is open. The reply holds the continuation ID and the prompt. |
+| `unsupported` | The menu item exists. This change has no completion path for it yet. |
+| `stale` | The bound selection, surface, or prompt no longer matches. |
 
-## Out of scope
+If a write was sent and no definitive reply arrives, MCP reports that the outcome is unknown.
 
-MCP restart while Firestorm stays up needs a new agent rule. Stock `agent.py` stays alive after MCP stop and does not dial again. That work stays out of this change.
+The viewer owns waits. A wait has a deadline. The MCP deadline is longer than the viewer deadline, so MCP can return the viewer result.
 
-Open in new window stays out of this change. That path opens a typed inventory floater. LEAP drives the default inventory floater.
+## Panel target
 
-A later menu command stays `unsupported` until its completion path is wired. The list and invoke path is the extension point.
+Commands act on the default inventory floater. A folder opened with Open in new window is a typed inventory instance. LEAP does not drive that instance.
+
+List and gallery keep separate menus and separate selection. Combination reports both halves. A command that needs one surface takes an explicit surface when the target is ambiguous.
+
+## Existing viewer paths
+
+LEAP calls these existing paths and uses their rules.
+
+| Need | Existing path |
+| --- | --- |
+| Open panel | `LLFloaterReg::showInstance("inventory")` |
+| Filter | `LLPanelMainInventory::onFilterEdit` |
+| Sort | Public `doCustomAction` for `sort_by_name`, `sort_by_recent`, `sort_folders_by_name`, `sort_system_folders_to_top`. Read current flags first. Call a flag command only when the value must change, because those two flag commands toggle. |
+| View mode | Public `setViewMode` |
+| Single-folder | Public `onViewModeClick`, `toggleViewMode`, `setSingleFolderViewRoot` |
+| Expand | `LLFolderViewFolder::setOpen` |
+| List selection | Folder view selection. `LLInventoryPanel::clearSelection` clears a deferred request only. |
+| Gallery selection | Public gallery select methods |
+| List actions | Public `LLInventoryPanel::doToSelected` |
+| Gallery actions | Public gallery `cut`, `paste`, `deleteSelection`, `doCreate`, and menu `doToSelected` after UUIDs are set |
+| Delete | List: `doToSelected("delete")`. Gallery: `deleteSelection`. Confirm stays on the shipped callback, which calls `removeSelectedItems`. |
+| Move | Native Cut, then native Paste on the destination. Paste already runs marketplace, outfit, stock, and RLVa checks. |
+| Create folder | Native New Folder. The viewer creates the default name. LEAP then runs native rename when the tool supplied a name. |
+| List rename | Select the row. Call public `LLFolderViewItem::rename`. That is the same commit `finishRenamingItem` uses. |
+| Gallery rename | Start gallery Rename. Answer `RenameItem` with `new_name`. |
+| Quit | Public `userQuit` |
+| Autorespond and Unavailable | Public `gAgent` methods |
+| Startup | Public `LLStartUp::getStartupState` |
+
+`move_items_to_folder` and raw `changeItemParent` skip paste checks. LEAP move uses Cut and Paste.
+
+## Context menu
+
+List and invoke read a menu built for the current selection. `handleRightMouseDown` keeps its current order.
+
+List: build a temporary menu from the same XML, then run the existing option pass. `updateMenuOptions` is private on the fork base. The smallest change is to make that existing method public. Right-click keeps its current order: focus, child hit test, menu build, selection adjust, one option pass, show.
+
+Gallery: `createMenu` is public. `mUUIDs` is protected on `LLListContextMenu`. The smallest change is a public setter, or a disposable menu object that can set those UUIDs. The live mouse menu object stays untouched.
+
+Invoke rebuilds the menu, rechecks visible, enabled, and selection, then calls the native commit once. A later enabled menu item can dispatch without a new MCP tool.
+
+## Core viewer changes that remain
+
+Each item is a visibility or entry change. Each item leaves the user path in place.
+
+1. `FSPanelLogin`: public entry that calls private `onClickConnect`, and listener lifetime on that panel. Firestorm login uses `FSPanelLogin`. Linden `LLPanelLogin` is compiled out. Justification: LEAP cannot click Connect while that method stays private.
+2. `LLFolderView::updateMenuOptions`: make the existing method public. Justification: LEAP must refresh a temporary menu with the same option pass the right-click path uses.
+3. Gallery menu UUID setter, or a disposable gallery menu. Justification: gallery `createMenu` needs the selected UUIDs, and `show` also pops the menu.
+4. Reply-bearing LEAP commands on existing listeners. Justification: shipped `LLNotifications.respond` sends no reply. Session wait and quit need a reply.
+
+No change to `llinventoryfunctions.cpp` Delete confirm is justified.
+No rewrite of `handleRightMouseDown` is justified.
+No Combination selection field in existing selection callbacks is justified.
+No new paste checker is justified.
+No change to `menu_create_inventory_item` is required for named create. Create then rename uses existing paths.
+
+## Session
+
+- Login uses credentials already set in Firestorm. The public login entry calls `onClickConnect` only in `STATE_LOGIN_WAIT`.
+- `session.wait_ready` is a viewer wait on `StartupState`.
+- Quit calls `userQuit`. If `ConfirmQuit` opens, the reply is `awaiting_input`.
+- Defaults read live Autorespond and Unavailable, set both on, and return both values.
+
+## Process lifetime
+
+Four processes take part: Supergateway, MCP, Firestorm, and `outleap-agent`.
+
+MCP listens on TCP 9063 before Firestorm starts. Stock `outleap-agent` dials once.
+
+Close Firestorm while MCP stays up. The agent child dies. MCP clears that client and keeps listen. The next Firestorm run can connect.
+
+Close MCP while Firestorm stays up. TCP ends. Stock `agent.py` stays alive because viewer stdin stays open. The agent does not dial again. Start Firestorm again after MCP listens.
+
+`agent.py`, `protocol.py`, and `bridge.py` stay at `origin/master`.
+
+## Current PR discard list
+
+Restore these shared paths to the fork base:
+
+- `llinventoryfunctions.cpp` and `.h` Delete confirm
+- `llfolderview.cpp` right-click order
+- Combination selection callbacks
+- Direct model writes for move, create, and gallery rename
+- Copied `onViewModeClick` logic
+- Panel-owned second menu dispatcher
+- MCP names already removed from C++ stay removed
+
+Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappers, late-reply ignore, and stock `agent.py`.
+
+## Concerns
+
+- List Delete confirm still reads the live selection when a person answers the prompt in the viewer. LEAP can recheck selection before it answers that prompt. Guarding a human answer needs a core confirm change. This plan leaves that out.
+- Cut and Paste use the viewer clipboard and can change selection. Paste can finish in part. A named move reports the parents that changed. The result is the local viewer state after paste.
+- Native New Folder creates the default name. Named create then renames. If create succeeds and rename fails, the reply reports that state.
+- A menu read can start an inventory fetch. The first list can be incomplete.
+- An invoked action can open a floater or picker. Invoke can dispatch that action. The extra UI stays outside this change.
+- Gallery has no expand or collapse. Those tools apply to the list tree.
+- Some native paths have no server completion signal. The reply reports local viewer state.
+- Saved credentials cover normal login. First-time credential entry is outside `session.login`.
+- Shipped `getDirectDescendants` reads local arrays. An empty reply can mean the folder is still loading. The bounded children read must say when the folder is still loading.
+- After MCP stop, stock `outleap-agent` stays up and does not dial again. A new MCP listen needs a new Firestorm start.
+- `doCustomAction` sort flag commands toggle. LEAP must read current flags before it calls them.
+
+## Implementation order
+
+1. Restore Delete confirm and right-click behaviour. Keep LEAP framing and stock agent behaviour.
+2. Open the default panel and read names and children through LEAP, Outleap, and MCP.
+3. Add UI state, filter, sort, selection, expand, view mode, and single-folder enter and leave by calling existing public methods.
+4. Add temporary menu list, then native menu invoke.
+5. Add named writes on those native paths, with guarded continuations.
+6. Add login, viewer wait for ready, defaults, and quit.
+
+Each viewer adapter stays small enough to review on its own.
