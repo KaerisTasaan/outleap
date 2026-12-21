@@ -435,8 +435,8 @@ class InventoryMCPServer:
             await self._serve_mcp()
         finally:
             server.close()
-            await server.wait_closed()
             await self._drop_session(self._leap_client)
+            await server.wait_closed()
 
     async def _accept_leap(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         if self._slot_held:
@@ -595,6 +595,15 @@ class InventoryMCPServer:
                 }
             )
             return
+        if not isinstance(request.get("method"), str):
+            await self._write_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "Invalid Request"},
+                }
+            )
+            return
         self._accepted.add(request_id)
         task = asyncio.create_task(self._run_request(request))
         pending.add(task)
@@ -607,7 +616,7 @@ class InventoryMCPServer:
             if not isinstance(params, dict):
                 return
             request_id = params.get("requestId")
-            if not isinstance(request_id, (str, int)):
+            if not self._valid_request_id(request_id):
                 return
             if request_id not in self._accepted and request_id not in self._inflight:
                 return
@@ -672,6 +681,12 @@ class InventoryMCPServer:
                     "id": request_id,
                     "error": {"code": -32602, "message": "Invalid params"},
                 }
+            if params["name"] not in TOOLS:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32602, "message": f"Unknown tool: {params['name']}"},
+                }
             try:
                 result = await self._call_tool(request_id, params["name"], params.get("arguments") or {})
                 payload = {
@@ -727,6 +742,8 @@ class InventoryMCPServer:
                     "answer is empty",
                     "answer does not select a prompt button",
                     "option is out of range",
+                    "continuation does not match",
+                    "continuation_id is missing",
                 }:
                     return
                 owner = "inventory" if name.startswith("inventory.") else "quit"

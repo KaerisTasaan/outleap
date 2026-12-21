@@ -24,7 +24,7 @@ This `fork` branch adds typed inventory LEAP wrappers and the stdio MCP server `
 
 ## Inventory MCP
 
-`firestorm-inventory-mcp` speaks newline-delimited UTF-8 JSON-RPC on stdio. Each message is one JSON object and one newline. A request `id` must be a string or an integer. Any other `id` type returns Invalid Request with `id` null. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process.
+`firestorm-inventory-mcp` speaks newline-delimited UTF-8 JSON-RPC on stdio. Each message is one JSON object and one newline. A request `id` must be a string or an integer. Any other `id` type returns Invalid Request with `id` null. A request whose `method` is missing or is not a string returns Invalid Request with `id` null. An unknown tool name returns JSON-RPC error `-32602`. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process.
 
 Start order:
 
@@ -41,7 +41,7 @@ Lifetime:
 - Close MCP while Firestorm stays up. The stock agent does not dial again. Start Firestorm again after MCP listens.
 - One Firestorm run and one MCP listen form one LEAP session.
 
-Each MCP tool calls one Outleap wrapper and returns the viewer reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership. A late cancel for a finished request does not block a later request with the same id. A read timeout returns `LEAP request timed out`.
+Each MCP tool calls one Outleap wrapper and returns the viewer reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership. A late cancel for a finished request does not block a later request with the same id. A cancel whose `requestId` is a boolean is ignored. A read timeout returns `LEAP request timed out`. Close MCP while Firestorm stays connected, and MCP drops the LEAP session before it exits.
 
 MCP tools:
 

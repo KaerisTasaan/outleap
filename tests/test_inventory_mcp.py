@@ -336,8 +336,8 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
             }
         )
         response = await self._recv()
-        self.assertTrue(response["result"]["isError"])
-        self.assertIn("Unknown inventory tool", response["result"]["content"][0]["text"])
+        self.assertEqual(-32602, response["error"]["code"])
+        self.assertIn("Unknown tool", response["error"]["message"])
         with self.assertRaises(asyncio.TimeoutError):
             await asyncio.wait_for(_read_leap(viewer.reader), timeout=0.3)
 
@@ -713,3 +713,94 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         await viewer.reply_next({"result": "stale", "reason": "notification is not open"})
         third = await self._recv()
         self.assertEqual("stale", third["result"]["structuredContent"]["result"])
+
+    async def test_missing_method_is_invalid_request(self):
+        await self._send({"jsonrpc": "2.0", "id": 53})
+        response = await self._recv()
+        self.assertIsNone(response["id"])
+        self.assertEqual(-32600, response["error"]["code"])
+
+    async def test_boolean_cancel_does_not_cancel_integer_id(self):
+        viewer = await self._connect_viewer()
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "inventory.delete", "arguments": {}},
+            }
+        )
+        command = await asyncio.wait_for(_read_leap(viewer.reader), timeout=2)
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": {"requestId": True},
+            }
+        )
+        await asyncio.sleep(0.05)
+        self.assertTrue(self.stdout.lines.empty())
+        viewer.writer.write(
+            _leap_frame("reply_pump", {"result": "completed", "reqid": command["data"]["reqid"]})
+        )
+        await viewer.writer.drain()
+        response = await self._recv()
+        self.assertEqual(1, response["id"])
+        self.assertEqual("completed", response["result"]["structuredContent"]["result"])
+
+    async def test_mismatch_continue_keeps_owned_prompt(self):
+        viewer = await self._connect_viewer()
+        continuation = str(uuid.uuid4())
+        notification = str(uuid.uuid4())
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 54,
+                "method": "tools/call",
+                "params": {"name": "inventory.delete", "arguments": {}},
+            }
+        )
+        await viewer.reply_next(
+            {
+                "result": "awaiting_input",
+                "continuation_id": continuation,
+                "notification_uuid": notification,
+                "prompt": "Delete selected items?",
+            }
+        )
+        first = await self._recv()
+        self.assertEqual("awaiting_input", first["result"]["structuredContent"]["result"])
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 55,
+                "method": "tools/call",
+                "params": {
+                    "name": "inventory.continue_action",
+                    "arguments": {
+                        "continuation_id": str(uuid.uuid4()),
+                        "arguments": {"accept": True},
+                    },
+                },
+            }
+        )
+        await viewer.reply_next({"result": "stale", "reason": "continuation does not match"})
+        second = await self._recv()
+        self.assertEqual("stale", second["result"]["structuredContent"]["result"])
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 56,
+                "method": "tools/call",
+                "params": {
+                    "name": "notification.respond",
+                    "arguments": {"uuid": notification, "response": {"Yes": True}},
+                },
+            }
+        )
+        refused = await self._recv()
+        content = refused["result"]["structuredContent"]
+        self.assertEqual("rejected", content["result"])
+        self.assertIn("inventory", content["reason"])
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(_read_leap(viewer.reader), timeout=0.3)
