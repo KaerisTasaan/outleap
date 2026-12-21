@@ -395,7 +395,11 @@ def map_viewer_reply(reply: Dict[str, Any]) -> Dict[str, Any]:
     """Keep viewer result values distinct and add inspect messages from the plan."""
     mapped = dict(reply)
     result = mapped.get("result")
-    if result == "completed_partial" and not mapped.get("message"):
+    if (
+        result == "completed_partial"
+        and not mapped.get("message")
+        and mapped.get("next_step") != "rename"
+    ):
         mapped["message"] = PASTE_PARTIAL_MESSAGE
     if result == "incomplete" and not mapped.get("message"):
         mapped["message"] = INCOMPLETE_LIST_MESSAGE
