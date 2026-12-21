@@ -1029,13 +1029,6 @@ class LLInventoryAPI(LEAPAPIWrapper):
             payload["arguments"] = arguments
         return _viewer_reply(self._client.command(self._pump_name, "createFolder", payload))
 
-    def move_objects(self, folder_id: uuid.UUID, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
-        """Move the current selection into one folder. LEAP: moveObjects."""
-        payload: Dict = {"folder_id": folder_id}
-        if arguments is not None:
-            payload["arguments"] = arguments
-        return _viewer_reply(self._client.command(self._pump_name, "moveObjects", payload))
-
     def delete_selection(self, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
         """Delete the current selection. LEAP: deleteSelection."""
         payload: Dict = {}
@@ -1070,18 +1063,6 @@ class LLInventoryAPI(LEAPAPIWrapper):
         if arguments is not None:
             payload["arguments"] = arguments
         return _viewer_reply(self._client.command(self._pump_name, "pasteLinkInto", payload))
-
-    def create_link(
-        self,
-        object_id: uuid.UUID,
-        folder_id: uuid.UUID,
-        arguments: Optional[Dict] = None,
-    ) -> Awaitable[Dict]:
-        """Copy the source, then Paste As Link into the destination. LEAP: createLink."""
-        payload: Dict = {"object_id": object_id, "folder_id": folder_id}
-        if arguments is not None:
-            payload["arguments"] = arguments
-        return _viewer_reply(self._client.command(self._pump_name, "createLink", payload))
 
     def protect_folder(self, folder_id: uuid.UUID, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
         """Commit Protect on a folder. LEAP: protectFolder."""

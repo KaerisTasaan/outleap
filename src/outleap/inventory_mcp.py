@@ -22,6 +22,8 @@ from .protocol import LEAPProtocol
 
 PASTE_PARTIAL_MESSAGE = "Paste complete but may be partial, inspect results to check outcome."
 INCOMPLETE_LIST_MESSAGE = "List may be incomplete, inspect load state."
+MCP_FRAME_LIMIT = 1024 * 1024
+LEAP_HANDSHAKE_SECONDS = 5.0
 
 WRITE_TOOLS = {
     "inventory.open_panel",
@@ -39,13 +41,11 @@ WRITE_TOOLS = {
     "inventory.continue_action",
     "inventory.rename",
     "inventory.create_folder",
-    "inventory.move",
     "inventory.delete",
     "inventory.copy",
     "inventory.cut",
     "inventory.paste",
     "inventory.paste_link",
-    "inventory.create_link",
     "inventory.protect",
     "inventory.unprotect",
     "session.login",
@@ -234,14 +234,6 @@ TOOLS = {
             },
         },
     },
-    "inventory.move": {
-        "description": "Move the current selection into the destination folder.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["folder_id"],
-            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
-        },
-    },
     "inventory.delete": {
         "description": "Delete the current selection.",
         "inputSchema": {
@@ -277,18 +269,6 @@ TOOLS = {
             "type": "object",
             "required": ["folder_id"],
             "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
-        },
-    },
-    "inventory.create_link": {
-        "description": "Copy the source, then Paste As Link into the destination.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["object_id", "folder_id"],
-            "properties": {
-                "object_id": {"type": "string"},
-                "folder_id": {"type": "string"},
-                "arguments": {"type": "object"},
-            },
         },
     },
     "inventory.protect": {
@@ -387,6 +367,13 @@ def _uuid(value: Any) -> uuid.UUID:
     return uuid.UUID(str(value))
 
 
+def _prompt_key(value: Any) -> str:
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return str(value)
+
+
 def _uuid_list(values: Any) -> list:
     return [_uuid(value) for value in values]
 
@@ -455,10 +442,9 @@ class InventoryMCPServer:
             writer.close()
             await writer.wait_closed()
             return
-        self._slot_held = True
         client = LEAPClient(LEAPProtocol(reader, writer))
         try:
-            await client.connect()
+            await asyncio.wait_for(client.connect(), timeout=LEAP_HANDSHAKE_SECONDS)
         except Exception:
             client.disconnect()
             writer.close()
@@ -466,8 +452,16 @@ class InventoryMCPServer:
                 await writer.wait_closed()
             except Exception:
                 pass
-            self._clear_slot(client)
             return
+        if self._slot_held:
+            client.disconnect()
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+            return
+        self._slot_held = True
         self._install_session(client)
 
     def _install_session(self, client: LEAPClient) -> None:
@@ -510,51 +504,95 @@ class InventoryMCPServer:
     async def _serve_mcp(self) -> None:
         reader = self._stdin
         if reader is None:
-            reader = asyncio.StreamReader()
+            reader = asyncio.StreamReader(limit=MCP_FRAME_LIMIT)
             protocol = asyncio.StreamReaderProtocol(reader)
             await asyncio.get_running_loop().connect_read_pipe(lambda: protocol, sys.stdin)
         pending: set = set()
+        buffer = bytearray()
+        discarding = False
         try:
             while True:
-                line = await reader.readline()
-                if not line:
+                chunk = await reader.read(65536)
+                if not chunk:
                     break
-                try:
-                    request = json.loads(line.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    await self._write_message(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": None,
-                            "error": {"code": -32700, "message": "Parse error"},
-                        }
-                    )
-                    continue
-                if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
-                    await self._write_message(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": request.get("id") if isinstance(request, dict) else None,
-                            "error": {"code": -32600, "message": "Invalid Request"},
-                        }
-                    )
-                    continue
-                if "id" not in request:
-                    await self._handle_notification(request)
-                    continue
-                task = asyncio.create_task(self._run_request(request))
-                pending.add(task)
-                task.add_done_callback(pending.discard)
+                if discarding:
+                    newline = chunk.find(b"\n")
+                    if newline < 0:
+                        continue
+                    chunk = chunk[newline + 1 :]
+                    discarding = False
+                    if not chunk:
+                        continue
+                buffer.extend(chunk)
+                while True:
+                    newline = buffer.find(b"\n")
+                    if newline < 0:
+                        if len(buffer) > MCP_FRAME_LIMIT:
+                            buffer.clear()
+                            discarding = True
+                            await self._write_message(
+                                {
+                                    "jsonrpc": "2.0",
+                                    "id": None,
+                                    "error": {"code": -32700, "message": "Parse error"},
+                                }
+                            )
+                        break
+                    line = bytes(buffer[: newline + 1])
+                    del buffer[: newline + 1]
+                    if len(line) > MCP_FRAME_LIMIT:
+                        await self._write_message(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": None,
+                                "error": {"code": -32700, "message": "Parse error"},
+                            }
+                        )
+                        continue
+                    try:
+                        request = json.loads(line.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        await self._write_message(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": None,
+                                "error": {"code": -32700, "message": "Parse error"},
+                            }
+                        )
+                        continue
+                    await self._dispatch_line(request, pending)
         finally:
             for task in list(pending):
                 task.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
+    async def _dispatch_line(self, request: Any, pending: set) -> None:
+        if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
+            await self._write_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request.get("id") if isinstance(request, dict) else None,
+                    "error": {"code": -32600, "message": "Invalid Request"},
+                }
+            )
+            return
+        if "id" not in request:
+            await self._handle_notification(request)
+            return
+        task = asyncio.create_task(self._run_request(request))
+        pending.add(task)
+        task.add_done_callback(pending.discard)
+
     async def _handle_notification(self, request: Dict[str, Any]) -> None:
         method = request.get("method")
         if method == "notifications/cancelled":
-            request_id = (request.get("params") or {}).get("requestId")
+            params = request.get("params")
+            if not isinstance(params, dict):
+                return
+            request_id = params.get("requestId")
+            if not isinstance(request_id, (str, int)):
+                return
             self._cancelled.add(request_id)
             task = self._inflight.get(request_id)
             if task is not None:
@@ -564,6 +602,9 @@ class InventoryMCPServer:
 
     async def _run_request(self, request: Dict[str, Any]) -> None:
         request_id = request.get("id")
+        if request_id in self._cancelled:
+            self._cancelled.discard(request_id)
+            return
         self._inflight[request_id] = asyncio.current_task()
         self._write_sent[request_id] = False
         try:
@@ -613,7 +654,7 @@ class InventoryMCPServer:
                 }
             try:
                 result = await self._call_tool(request_id, params["name"], params.get("arguments") or {})
-                return {
+                payload = {
                     "jsonrpc": "2.0",
                     "id": request_id,
                     "result": {
@@ -621,6 +662,9 @@ class InventoryMCPServer:
                         "structuredContent": result,
                     },
                 }
+                if isinstance(result, dict) and result.get("error"):
+                    payload["result"]["isError"] = True
+                return payload
             except UnknownOutcome:
                 return self._tool_error(request_id, "unknown outcome")
             except OwnedPrompt as exc:
@@ -655,7 +699,7 @@ class InventoryMCPServer:
             if name in {"inventory.continue_action", "session.continue_quit"}:
                 continuation = reply.get("continuation_id")
                 if continuation is not None:
-                    self._owned_prompts.pop(str(continuation), None)
+                    self._owned_prompts.pop(_prompt_key(continuation), None)
             return
         owner = None
         if name.startswith("inventory."):
@@ -667,10 +711,10 @@ class InventoryMCPServer:
         for key in ("continuation_id", "notification_uuid", "uuid"):
             value = reply.get(key)
             if value is not None:
-                self._owned_prompts[str(value)] = owner
+                self._owned_prompts[_prompt_key(value)] = owner
 
     def _refuse_owned_prompt(self, notification_id: Any) -> None:
-        owner = self._owned_prompts.get(str(notification_id))
+        owner = self._owned_prompts.get(_prompt_key(notification_id))
         if owner is None:
             return
         raise OwnedPrompt(
@@ -743,9 +787,6 @@ class InventoryMCPServer:
                 _uuid(args["folder_id"]) if args.get("folder_id") else None,
                 args.get("arguments"),
             ),
-            "inventory.move": lambda: self._inventory.move_objects(
-                _uuid(args["folder_id"]), args.get("arguments")
-            ),
             "inventory.delete": lambda: self._inventory.delete_selection(args.get("arguments")),
             "inventory.copy": lambda: self._inventory.copy_selection(args.get("arguments")),
             "inventory.cut": lambda: self._inventory.cut_selection(args.get("arguments")),
@@ -754,9 +795,6 @@ class InventoryMCPServer:
             ),
             "inventory.paste_link": lambda: self._inventory.paste_link_into(
                 _uuid(args["folder_id"]), args.get("arguments")
-            ),
-            "inventory.create_link": lambda: self._inventory.create_link(
-                _uuid(args["object_id"]), _uuid(args["folder_id"]), args.get("arguments")
             ),
             "inventory.protect": lambda: self._inventory.protect_folder(
                 _uuid(args["folder_id"]), args.get("arguments")

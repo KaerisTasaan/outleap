@@ -346,7 +346,6 @@ class TestWrappers(BaseClientTest):
                 {"object_id": object_id, "name": "Coat"},
             ),
             (lambda: inventory_api.create_folder("Clothes"), "createFolder", {"name": "Clothes"}),
-            (lambda: inventory_api.move_objects(folder_id), "moveObjects", {"folder_id": folder_id}),
             (lambda: inventory_api.delete_selection(), "deleteSelection", {}),
             (lambda: inventory_api.open_panel(), "openPanel", {}),
             (lambda: inventory_api.get_root(), "getRoot", {}),
@@ -362,11 +361,6 @@ class TestWrappers(BaseClientTest):
             (lambda: inventory_api.cut_selection(), "cutSelection", {}),
             (lambda: inventory_api.paste_into(folder_id), "pasteInto", {"folder_id": folder_id}),
             (lambda: inventory_api.paste_link_into(folder_id), "pasteLinkInto", {"folder_id": folder_id}),
-            (
-                lambda: inventory_api.create_link(object_id, folder_id),
-                "createLink",
-                {"object_id": object_id, "folder_id": folder_id},
-            ),
             (lambda: inventory_api.protect_folder(folder_id), "protectFolder", {"folder_id": folder_id}),
             (lambda: inventory_api.unprotect_folder(folder_id), "unprotectFolder", {"folder_id": folder_id}),
             (lambda: inventory_api.get_permissions(object_id), "getPermissions", {"object_id": object_id}),
@@ -403,6 +397,8 @@ class TestWrappers(BaseClientTest):
         self.assertFalse(hasattr(inventory_api, "select_object"))
         self.assertFalse(hasattr(inventory_api, "delete_object"))
         self.assertFalse(hasattr(inventory_api, "move_object"))
+        self.assertFalse(hasattr(inventory_api, "move_objects"))
+        self.assertFalse(hasattr(inventory_api, "create_link"))
         self.assertFalse(hasattr(inventory_api, "enter_single_folder"))
         self.assertFalse(hasattr(inventory_api, "leave_single_folder"))
         self.assertFalse(hasattr(inventory_api, "set_view_mode"))

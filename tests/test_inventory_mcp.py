@@ -9,6 +9,7 @@ from llsd.serde_notation import LLSDNotationFormatter
 
 from outleap.inventory_mcp import (
     INCOMPLETE_LIST_MESSAGE,
+    MCP_FRAME_LIMIT,
     PASTE_PARTIAL_MESSAGE,
     TOOLS,
     InventoryMCPServer,
@@ -128,7 +129,7 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("firestorm-inventory", initialize["result"]["serverInfo"]["name"])
         names = [tool["name"] for tool in tools["result"]["tools"]]
         self.assertEqual(list(TOOLS), names)
-        self.assertEqual(40, len(names))
+        self.assertEqual(38, len(names))
         self.assertNotIn("inventory.select_object", names)
         self.assertNotIn("inventory.enter_single_folder", names)
         self.assertNotIn("inventory.leave_single_folder", names)
@@ -143,7 +144,6 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
             "inventory.cut",
             "inventory.paste",
             "inventory.paste_link",
-            "inventory.create_link",
             "inventory.protect",
             "inventory.unprotect",
             "inventory.get_permissions",
@@ -496,3 +496,121 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("commitLogin", command["data"]["op"])
         response = await self._recv()
         self.assertEqual("completed", response["result"]["structuredContent"]["result"])
+
+    async def test_probe_does_not_take_leap_slot(self):
+        probe_reader, probe_writer = await asyncio.open_connection("127.0.0.1", self.server.bound_port)
+        probe_writer.write(b"GET / HTTP/1.0\r\n\r\n")
+        await probe_writer.drain()
+        viewer = await self._connect_viewer()
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 40,
+                "method": "tools/call",
+                "params": {"name": "inventory.open_panel", "arguments": {}},
+            }
+        )
+        command = await viewer.reply_next({"result": "completed"})
+        self.assertEqual("openPanel", command["data"]["op"])
+        response = await self._recv()
+        self.assertEqual("completed", response["result"]["structuredContent"]["result"])
+        probe_writer.close()
+        try:
+            await probe_writer.wait_closed()
+        except Exception:
+            pass
+        self.assertIsNotNone(probe_reader)
+
+    async def test_oversized_line_does_not_stop_server(self):
+        oversized = b"{" + (b"a" * (MCP_FRAME_LIMIT + 8)) + b"}\n"
+        self.stdin.feed_data(oversized)
+        error = await self._recv()
+        self.assertEqual(-32700, error["error"]["code"])
+        await self._send({"jsonrpc": "2.0", "id": 41, "method": "ping"})
+        response = await self._recv()
+        self.assertEqual(41, response["id"])
+
+    async def test_malformed_cancel_does_not_stop_server(self):
+        await self._send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": "bad"})
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": {"requestId": []},
+            }
+        )
+        await self._send({"jsonrpc": "2.0", "id": 42, "method": "ping"})
+        response = await self._recv()
+        self.assertEqual(42, response["id"])
+
+    async def test_cancel_before_start_skips_write(self):
+        viewer = await self._connect_viewer()
+        request = {
+            "jsonrpc": "2.0",
+            "id": 43,
+            "method": "tools/call",
+            "params": {"name": "inventory.delete", "arguments": {}},
+        }
+        cancel = {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": 43},
+        }
+        self.stdin.feed_data((json.dumps(request) + "\n" + json.dumps(cancel) + "\n").encode("utf-8"))
+        await asyncio.sleep(0.05)
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(_read_leap(viewer.reader), timeout=0.3)
+        await self._send({"jsonrpc": "2.0", "id": 44, "method": "ping"})
+        response = await self._recv()
+        self.assertEqual(44, response["id"])
+
+    async def test_viewer_error_sets_is_error(self):
+        viewer = await self._connect_viewer()
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 45,
+                "method": "tools/call",
+                "params": {"name": "inventory.get_ui_state", "arguments": {}},
+            }
+        )
+        await viewer.reply_next({"error": "unavailable"})
+        response = await self._recv()
+        self.assertTrue(response["result"]["isError"])
+        self.assertEqual("unavailable", response["result"]["structuredContent"]["error"])
+
+    async def test_owned_prompt_matches_uuid_without_hyphens(self):
+        viewer = await self._connect_viewer()
+        continuation = str(uuid.uuid4())
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 46,
+                "method": "tools/call",
+                "params": {"name": "inventory.delete", "arguments": {}},
+            }
+        )
+        await viewer.reply_next(
+            {
+                "result": "awaiting_input",
+                "continuation_id": continuation,
+                "prompt": "Delete selected items?",
+            }
+        )
+        first = await self._recv()
+        self.assertEqual("awaiting_input", first["result"]["structuredContent"]["result"])
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": 47,
+                "method": "tools/call",
+                "params": {
+                    "name": "notification.respond",
+                    "arguments": {"uuid": continuation.replace("-", ""), "response": {"ok": True}},
+                },
+            }
+        )
+        refused = await self._recv()
+        content = refused["result"]["structuredContent"]
+        self.assertEqual("rejected", content["result"])
+        self.assertIn("inventory", content["reason"])

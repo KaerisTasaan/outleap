@@ -33,6 +33,8 @@ Start order:
 
 If Firestorm starts before MCP listens, that viewer run has no LEAP session.
 
+The MCP process accepts one LEAP welcome. A peer that does not send a valid welcome within 5 seconds is dropped, and the slot stays free. A later Firestorm run can still connect.
+
 Lifetime:
 
 - Close Firestorm while MCP stays up. MCP clears the client slot and keeps listen. The next Firestorm run can connect.
@@ -64,13 +66,11 @@ MCP tools:
 - `inventory.continue_action`
 - `inventory.rename`
 - `inventory.create_folder`
-- `inventory.move`
 - `inventory.delete`
 - `inventory.copy`
 - `inventory.cut`
 - `inventory.paste`
 - `inventory.paste_link`
-- `inventory.create_link`
 - `inventory.protect`
 - `inventory.unprotect`
 - `inventory.get_permissions`
