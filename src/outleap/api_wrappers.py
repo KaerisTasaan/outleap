@@ -727,9 +727,11 @@ class LLAppViewerAPI(LEAPAPIWrapper):
         """Ask the viewer to quit through the File.Quit path. LEAP: userQuit."""
         return _viewer_reply(self._client.command(self._pump_name, "userQuit", {}))
 
-    def continue_quit(self, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
-        """Answer ConfirmQuit. LEAP: continueQuit."""
-        payload: Dict = {}
+    def continue_quit(
+        self, continuation_id: uuid.UUID, arguments: Optional[Dict] = None
+    ) -> Awaitable[Dict]:
+        """Answer the bound ConfirmQuit. LEAP: continueQuit."""
+        payload: Dict = {"continuation_id": continuation_id}
         if arguments is not None:
             payload["arguments"] = arguments
         return _viewer_reply(self._client.command(self._pump_name, "continueQuit", payload))

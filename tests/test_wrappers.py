@@ -453,8 +453,10 @@ class TestWrappers(BaseClientTest):
         )
         self.assertEqual({"result": "awaiting_input"}, await fut)
 
-        fut = app_api.continue_quit({"ok": True})
+        continuation = uuid.uuid4()
+        fut = app_api.continue_quit(continuation, {"ok": True})
         self.assertEqual("continueQuit", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(continuation, self.protocol.sent_messages[-1]["data"]["continuation_id"])
         self.assertEqual({"ok": True}, self.protocol.sent_messages[-1]["data"]["arguments"])
         self.protocol.inbound_messages.put_nowait(
             {"pump": "reply_pump", "data": {"result": "completed", "reqid": 5}}

@@ -343,10 +343,14 @@ TOOLS = {
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.continue_quit": {
-        "description": "Answer ConfirmQuit.",
+        "description": "Answer the bound ConfirmQuit.",
         "inputSchema": {
             "type": "object",
-            "properties": {"arguments": {"type": "object"}},
+            "required": ["continuation_id"],
+            "properties": {
+                "continuation_id": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
         },
     },
     "session.apply_defaults": {
@@ -762,7 +766,9 @@ class InventoryMCPServer:
             "session.login_state": lambda: self._startup.get_startup_state(),
             "session.wait_ready": lambda: self._wait_ready(args.get("timeout_seconds", 120)),
             "session.quit": lambda: self._app.user_quit(),
-            "session.continue_quit": lambda: self._app.continue_quit(args.get("arguments")),
+            "session.continue_quit": lambda: self._app.continue_quit(
+                _uuid(args["continuation_id"]), args.get("arguments")
+            ),
             "session.apply_defaults": lambda: self._agent.apply_session_defaults(),
             "notification.list": lambda: self._notifications.list_channel_notifications(
                 args.get("channel", "Visible")
