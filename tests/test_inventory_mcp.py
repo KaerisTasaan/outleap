@@ -122,7 +122,7 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("firestorm-inventory", initialize["result"]["serverInfo"]["name"])
         names = [tool["name"] for tool in tools["result"]["tools"]]
         self.assertEqual(list(TOOLS), names)
-        self.assertEqual(26, len(names))
+        self.assertEqual(27, len(names))
         self.assertNotIn("inventory.select_object", names)
 
     def test_newline_frame_round_trip(self):

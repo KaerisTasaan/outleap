@@ -39,7 +39,7 @@ Lifetime:
 - Close MCP while Firestorm stays up. The stock agent does not dial again. Start Firestorm again after MCP listens.
 - One Firestorm run and one MCP listen form one LEAP session.
 
-Each MCP tool calls one Outleap wrapper and returns the viewer reply.
+Each MCP tool calls one Outleap wrapper and returns the viewer reply. `session.login` returns when login starts. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`.
 
 The upstream Outleap notes follow.
 

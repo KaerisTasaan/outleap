@@ -207,6 +207,13 @@ TOOLS = {
         "description": "Read the current viewer StartupState.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    "session.wait_ready": {
+        "description": "Wait until the viewer StartupState is STATE_STARTED.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"timeout_seconds": {"type": "number"}},
+        },
+    },
     "session.quit": {
         "description": "Ask Firestorm to quit through the File.Quit path.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -527,6 +534,7 @@ class InventoryMCPServer:
             "inventory.resolve_link": lambda: self._inventory.resolve_link(_uuid(args["object_id"])),
             "session.login": lambda: self._login.click_connect(),
             "session.login_state": lambda: self._startup.get_startup_state(),
+            "session.wait_ready": lambda: self._wait_ready(args.get("timeout_seconds", 120)),
             "session.quit": lambda: self._app.user_quit(),
             "session.apply_defaults": lambda: self._agent.apply_session_defaults(),
             "notification.list": lambda: self._notifications.list_channel_notifications(
@@ -542,7 +550,10 @@ class InventoryMCPServer:
             result = calls[name]()
             if name in WRITE_TOOLS:
                 self._write_sent[request_id] = True
-            return await asyncio.wait_for(result, timeout=self._leap_timeout)
+            timeout = self._leap_timeout
+            if name == "session.wait_ready":
+                timeout = None
+            return await asyncio.wait_for(result, timeout=timeout)
         except asyncio.TimeoutError as exc:
             if name in WRITE_TOOLS:
                 raise UnknownOutcome("unknown outcome") from exc
@@ -553,6 +564,29 @@ class InventoryMCPServer:
             if name in WRITE_TOOLS and (self._leap_client is None or not self._leap_client.connected):
                 raise UnknownOutcome("unknown outcome")
             raise
+
+    async def _wait_ready(self, timeout_seconds: Any) -> Dict[str, Any]:
+        try:
+            timeout = float(timeout_seconds)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("timeout_seconds must be a number") from exc
+        if timeout <= 0 or timeout > 300:
+            raise ValueError("timeout_seconds must be greater than 0 and at most 300")
+        deadline = asyncio.get_running_loop().time() + timeout
+        last: Dict[str, Any] = {}
+        while True:
+            last = await asyncio.wait_for(self._startup.get_startup_state(), timeout=self._leap_timeout)
+            if last.get("state") == "STATE_STARTED":
+                ready = dict(last)
+                ready["result"] = "completed"
+                return ready
+            if asyncio.get_running_loop().time() >= deadline:
+                return {
+                    "result": "rejected",
+                    "state": last.get("state"),
+                    "reason": "timeout",
+                }
+            await asyncio.sleep(0.5)
 
     async def _write_message(self, message: Dict[str, Any]) -> None:
         payload = json.dumps(message, separators=(",", ":"), default=str) + "\n"
