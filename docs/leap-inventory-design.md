@@ -20,9 +20,8 @@ The agent can:
 - set, add, and remove selection
 - use the Inventory, Recent, Worn, and Favorites tabs
 - filter the active tab
-- rename, create a folder, move, and delete
+- rename, create a folder, and delete
 - copy, cut, paste, and paste as link
-- create a link in a destination folder
 - protect and unprotect a folder
 - inspect modify, copy, and transfer permissions
 - list and run inventory context menu actions
@@ -105,13 +104,11 @@ MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP re
 | `inventory.continue_action` | Answer a prompt owned by an inventory command. |
 | `inventory.rename` | Named shortcut. Supply the new name. |
 | `inventory.create_folder` | Named shortcut. Supply the folder name. Optional destination folder. |
-| `inventory.move` | Named shortcut. Supply the destination folder. |
 | `inventory.delete` | Named shortcut. Delete the current selection. |
 | `inventory.copy` | Named shortcut. Commit Copy on the current selection. |
 | `inventory.cut` | Named shortcut. Commit Cut on the current selection. |
 | `inventory.paste` | Named shortcut. Commit Paste into the destination folder. |
 | `inventory.paste_link` | Named shortcut. Commit Paste As Link into the destination folder. |
-| `inventory.create_link` | Named shortcut. Copy the source, then Paste As Link into the destination. |
 | `inventory.protect` | Named shortcut. Commit Protect on a folder. |
 | `inventory.unprotect` | Named shortcut. Commit Unprotect on a folder. |
 | `inventory.get_permissions` | Read modify, copy, and transfer flags. No UI change. |
@@ -218,13 +215,13 @@ LEAP calls these existing paths and uses their rules.
 | Read open menu | Walk the live menu chain from the opened menu. Follow both `LLMenuItemBranchGL` and `LLContextMenuBranch`. Gear submenus Tabs & Views and Sorting are `LLContextMenuBranch`. `getVisibleMenu` returns the first visible menu child and does not name the owner. |
 | Commit menu item | Recheck the menu token, then live visibility and enabled state. Then call `LLMenuItemGL::onCommit`. A branch item opens its submenu. If the named item sits in a closed submenu, open that parent branch, then commit the item. Return the live label and the item ID. |
 | Delete | Commit the real Delete item. Confirm stays on the shipped callback, which calls `removeSelectedItems`. A folder can keep Delete disabled until the viewer check finishes. Open the menu, read Delete, and if it is disabled, close and open the menu once more. If it stays disabled, reject and return the menu actions. |
-| Move | Commit Cut on the source menu, check the clipboard, then Paste on the destination menu. Paste already runs marketplace, outfit, stock, and RLVa checks. A link moves by Cut and Paste of the link UUID. |
+| Move | The caller commits Cut on the source, checks the clipboard, then Paste on the destination. Paste already runs marketplace, outfit, stock, and RLVa checks. A link moves by Cut and Paste of the link UUID. |
 | Create folder | Add-menu New Folder selects Inventory and creates at the user root. A folder context menu creates under that folder. Add-menu New Folder is disabled on Recent. The viewer creates the default name and opens the list renamer when that is the user path. |
 | Rename | Commit Rename. Bind the live `ren` editor to its UUID. Validate the name. Fill the editor. Call public `finishRenamingItem`. |
-| Copy and Cut | Commit the real Copy or Cut item. Check that the clipboard holds the intended UUIDs and mode. A folder can keep Cut disabled until the same viewer check as Delete finishes. Use the same one reopen. Move uses Cut and follows that check. |
+| Copy and Cut | Commit the real Copy or Cut item. Check that the clipboard holds the intended UUIDs and mode. A folder can keep Cut disabled until the same viewer check as Delete finishes. Use the same one reopen. A move uses Cut and follows that check. |
 | Paste | Select the destination folder, open its real menu, commit Paste. |
 | Paste As Link | Select the destination folder, open its real menu, commit Paste As Link. The live menu already applies the viewer checks. |
-| Create link | Commit Copy on the source, check the clipboard, then Paste As Link on the destination. |
+| Create link | The caller commits Copy on the source, checks the clipboard, then Paste As Link on the destination. |
 | Protect and Unprotect | List folder menu items `ProtectFolder` and `UnprotectFolder`. Those items write `FSProtectedFolders`. |
 | Inspect permissions | Read `LLViewerInventoryItem::getPermissions`. Report owner, anyone, group, and next-owner masks. A link reports the link masks. |
 | Inspect folder protect | Read `LLInventoryModel::getProtectedCategories`. Report user-set protect apart from a system folder type. |
@@ -233,7 +230,7 @@ LEAP calls these existing paths and uses their rules.
 | Autorespond and Unavailable | Public `gAgent` getters and setters after ready. |
 | Startup | Public `LLStartUp::getStartupState` |
 
-`move_items_to_folder` and raw `changeItemParent` skip paste checks. LEAP move uses Cut and Paste.
+`move_items_to_folder` and raw `changeItemParent` skip paste checks. A move uses Cut and Paste.
 
 ## Real UI drive
 
@@ -279,9 +276,9 @@ Rename validates the name against the native editor rules before write. `setText
 
 ## Links and permissions
 
-`inventory.create_link` copies the source, then Paste As Link into the destination.
+A link is created by Copy of the source, then Paste As Link into the destination.
 
-`inventory.move` of a link cuts and pastes the link UUID.
+A link moves by Cut and Paste of the link UUID.
 
 `inventory.resolve_link` reports link kind, target UUID, and unresolved state. A missing local target can mean unloaded.
 
@@ -401,7 +398,7 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 2. Open the default panel and read the user root, names, and children through LEAP, Outleap, and MCP. Enforce user-Inventory scope.
 3. Add UI state, tabs, filter, sort, selection, expand, and load state by calling existing public methods. Drive the default list tree only. Wait for selection and layout.
 4. Open the real menus, bind a menu token, read the visible menu, then commit a live enabled item.
-5. Add named writes through those real menu items, with guarded continuations. Include copy, cut, paste, paste as link, create link, protect, and unprotect.
+5. Add named writes through those real menu items, with guarded continuations. Include copy, cut, paste, paste as link, protect, and unprotect.
 6. Add `inventory.get_permissions` and folder protect reads.
 7. Expose live UI state: tabs, filter, load state, open menu, rename editor, clipboard, and prompts.
 8. Add login by committing the live Log In button, viewer wait for ready, defaults, and quit.
