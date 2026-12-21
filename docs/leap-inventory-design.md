@@ -8,7 +8,7 @@ MCP intent stays the goal. An agent manages inventory and session without deskto
 
 An agent uses MCP tools. Those tools call Outleap. Outleap sends LEAP commands. Firestorm drives the real viewer UI and returns one LEAP reply.
 
-The caller supplies inventory IDs, names, and a surface. The caller never supplies screen coordinates. The viewer finds the live widget and opens the same menu a click would open.
+The caller supplies inventory IDs and names. The caller never supplies screen coordinates. The viewer finds the live list row and opens the same menu a click would open.
 
 The agent can:
 
@@ -17,8 +17,6 @@ The agent can:
 - expand and collapse folders
 - set the filter
 - set sort
-- enter and leave single-folder view
-- set view mode
 - set, add, and remove selection
 - use the Inventory, Recent, Worn, and Favorites tabs
 - filter the active tab
@@ -50,7 +48,7 @@ The MCP intent can be met by driving the real viewer UI and adding a short list 
 
 LEAP opens the real context menu, gear menu, or Add menu, reads that live menu, and commits the real item.
 
-The current Firestorm ops branch fails the constraint. It rewrites list Delete confirm, changes right-click menu prepare, and runs move, create, and gallery rename through model writes.
+The current Firestorm ops branch fails the constraint. It rewrites list Delete confirm, changes right-click menu prepare, and runs move, create, and rename through model writes.
 
 ## Layers
 
@@ -94,9 +92,6 @@ MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP re
 | `inventory.set_tab` | Select Inventory, Recent, Worn, or Favorites. Show a hidden tab first. |
 | `inventory.get_load_state` | Report folder load and whole-inventory fetch state. |
 | `inventory.set_sort` | Set sort flags to the requested values. |
-| `inventory.enter_single_folder` | Enter single-folder view. Optional `folder_id`. |
-| `inventory.leave_single_folder` | Leave single-folder view. |
-| `inventory.set_view_mode` | Set List, Gallery, or Combination. Rejected in multi-folder view. |
 | `inventory.select` | Replace selection. |
 | `inventory.add_to_selection` | Add to selection. |
 | `inventory.remove_from_selection` | Remove from selection. |
@@ -114,8 +109,8 @@ MCP tools stay at agent grain. One tool call is one Outleap wrapper call. MCP re
 | `inventory.paste` | Named shortcut. Commit Paste into the destination folder. |
 | `inventory.paste_link` | Named shortcut. Commit Paste As Link into the destination folder. |
 | `inventory.create_link` | Named shortcut. Copy the source, then Paste As Link into the destination. |
-| `inventory.protect` | Named shortcut. Commit Protect on a list folder. |
-| `inventory.unprotect` | Named shortcut. Commit Unprotect on a list folder. |
+| `inventory.protect` | Named shortcut. Commit Protect on a folder. |
+| `inventory.unprotect` | Named shortcut. Commit Unprotect on a folder. |
 | `inventory.get_permissions` | Read modify, copy, and transfer flags. No UI change. |
 | `inventory.resolve_link` | Resolve one inventory link. |
 | `session.login` | Start login from the Firestorm login panel. |
@@ -146,7 +141,7 @@ Quit confirm uses `session.continue_quit`. Inventory confirms use `inventory.con
 | `rejected` | The target, selection, or enable check failed. No write ran. |
 | `awaiting_input` | A confirm or field is open. The reply holds the continuation ID and the prompt. |
 | `unsupported` | The menu item exists. This change has no completion path for it yet. |
-| `stale` | The bound selection, surface, or prompt no longer matches. |
+| `stale` | The bound selection or prompt no longer matches. |
 
 If a write was sent and no definitive reply arrives, MCP reports that the outcome is unknown.
 
@@ -164,9 +159,11 @@ The default floater has Inventory, Recent, Worn, and Favorites tabs. Recent and 
 
 `inventory.set_filter` filters the active tab. Recent and Worn keep their own tab rules. Filter still applies on those tabs.
 
-A folder opened with Open in new window is a typed inventory instance. LEAP does not drive that instance.
+This plan drives the default list tree on the active tab. It does not switch to Gallery view, Combination view, or single-folder view. Those views add no inventory work that the list tree, filter, and tabs cannot do.
 
-List and gallery keep separate menus and separate selection. Combination reports both halves. A command that needs one surface takes an explicit surface when the target is ambiguous.
+If the panel is already in another view, `inventory.get_ui_state` reports that. List commands return `rejected` until the panel is on the default list tree. `inventory.open_panel` returns the panel to that list tree through the real view control.
+
+A folder opened with Open in new window is a typed inventory instance. LEAP does not drive that instance.
 
 ## Existing viewer paths
 
@@ -181,23 +178,18 @@ LEAP calls these existing paths and uses their rules.
 | Folder load | `LLInventoryModel::isCategoryComplete` and `fetchDescendentsOf`. |
 | Whole inventory load | `LLInventoryModelBackgroundFetch::isEverythingFetched` and `folderFetchActive`. |
 | Sort | Open the real gear menu and commit the matching sort item. Read current flags first. Call a flag item only when the value must change, because those two flag items toggle. |
-| View mode | Public `setViewMode` |
-| Single-folder | Public `onViewModeClick`, `toggleViewMode`, `setSingleFolderViewRoot` |
+| Default list tree | Public `onViewModeClick` only to leave single-folder view when the panel is not already on the default list tree. |
 | Expand | `LLFolderViewFolder::setOpen` |
 | List selection | Folder view selection. `LLInventoryPanel::clearSelection` clears a deferred request only. |
-| Gallery selection | Public gallery select methods |
 | List actions | Open the real list menu, then commit the live item. That item already calls `LLInventoryPanel::doToSelected`. |
-| Gallery actions | Open the real gallery menu, then commit the live item. That item already calls gallery menu `doToSelected`. |
 | Open list menu | Select the row, scroll it into view, then call public `LLFolderView::handleRightMouseDown` at a point inside that row. The viewer computes the point. |
-| Open gallery menu | Select the tile, then call public `LLInventoryGalleryItem::handleRightMouseDown`. Empty gallery uses the gallery background handler. |
 | Open gear or Add menu | Gear: public `LLMenuButton::handleKeyHere(KEY_RETURN)`. Add: commit `add_btn`, which opens `menu_inventory_add.xml`. |
 | Read open menu | `LLMenuHolderGL::getVisibleMenu`. Walk the live items. |
 | Commit menu item | Live `LLMenuItemGL::onCommit`. A branch item opens its submenu. |
 | Delete | Commit the real Delete item. Confirm stays on the shipped callback, which calls `removeSelectedItems`. |
 | Move | Commit Cut on the source menu, then Paste on the destination menu. Paste already runs marketplace, outfit, stock, and RLVa checks. |
 | Create folder | Commit New Folder on the real Add or context menu. The viewer creates the default name and opens the list renamer when that is the user path. LEAP then fills that editor when the tool supplied a name. |
-| List rename | Commit Rename. Fill the live `ren` editor. Call public `finishRenamingItem`. |
-| Gallery rename | Commit Rename. Answer the live `RenameItem` prompt with `new_name`. |
+| Rename | Commit Rename. Fill the live `ren` editor. Call public `finishRenamingItem`. |
 | Copy and Cut | Commit the real Copy or Cut item. The viewer clipboard holds the UUIDs. |
 | Paste | Select the destination folder, open its real menu, commit Paste. |
 | Paste As Link | Select the destination folder, open its real menu, commit Paste As Link. The viewer already checks linkable type, library, and protected folder type. |
@@ -216,7 +208,7 @@ LEAP calls these existing paths and uses their rules.
 LEAP drives the same controls a user clicks.
 
 1. Select the target by UUID.
-2. Scroll that row or tile into view.
+2. Scroll that row into view.
 3. Open the real menu through the existing handler.
 4. Read the visible menu.
 5. Commit the named item.
@@ -235,8 +227,8 @@ The caller must see what the UI is doing. `inventory.get_ui_state` returns a bou
 - inventory floater visible
 - visible tabs, active tab, filter on that tab, sort
 - folder load and whole-inventory fetch state
-- single-folder mode, view mode, single-folder root
-- list selection and gallery selection, reported apart in Combination
+- current view, so the caller can see if the panel left the default list tree
+- list selection
 - bounded visible rows, with loading and truncated flags
 - open menu, submenu, item IDs, labels, enabled and checked state
 - list rename editor: open or closed, target UUID, current text
@@ -256,11 +248,10 @@ Each item is a visibility or entry change. Each item leaves the user path in pla
 2. `LLFolderView` rename editor accessors: read `mRenameItem` and `mRenamer` text, and set the editor text before `finishRenamingItem`. Justification: current selection does not prove which row the editor will commit, and the editor fields are protected.
 3. Reply-bearing LEAP commands on existing listeners. Justification: shipped `LLNotifications.respond` sends no reply. Session wait and quit need a reply.
 
-Menu open uses existing public handlers. `updateMenuOptions` stays private. Gallery menu UUIDs stay inside `LLListContextMenu::show`.
+Menu open uses existing public handlers. `updateMenuOptions` stays private.
 
 No change to `llinventoryfunctions.cpp` Delete confirm is justified.
 No rewrite of `handleRightMouseDown` is justified.
-No Combination selection field in existing selection callbacks is justified.
 No new paste checker is justified.
 Menu list and invoke use the visible menu.
 
@@ -290,7 +281,7 @@ Restore these shared paths to the fork base:
 - `llinventoryfunctions.cpp` and `.h` Delete confirm
 - `llfolderview.cpp` right-click order
 - Combination selection callbacks
-- Direct model writes for move, create, and gallery rename
+- Direct model writes for move, create, and rename
 - Copied `onViewModeClick` logic
 - Panel-owned second menu dispatcher
 - Hidden or temporary menu builders
@@ -306,14 +297,14 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 - Opening a real menu or reading children can start an inventory fetch. The first list can be incomplete. The reply uses `incomplete` and says: List may be incomplete, inspect load state. `inventory.get_load_state` and `inventory.get_ui_state` report `isCategoryComplete`, fetch active, and `isEverythingFetched`.
 - An invoked action can open a floater or picker. The next UI state read names that window. This change does not drive that extra window.
 - Driving `handleRightMouseDown` needs the target row in view. If the row cannot be brought into view, the reply is `rejected`.
-- Gallery has no expand or collapse. Those tools apply to the list tree on the active tab.
+- Gallery view, Combination view, and single-folder view are out of scope. The list tree, filter, and tabs cover inventory work.
 - Library is out of scope.
 - Some native paths have no server completion signal. The reply reports local viewer state.
 - Saved credentials cover normal login. First-time credential entry is outside `session.login`.
 - Shipped `getDirectDescendants` reads local arrays. An empty reply can mean the folder is still loading. The bounded children read must say when the folder is still loading, and must use `incomplete` until `isCategoryComplete` is true.
 - After MCP stop, stock `outleap-agent` stays up and does not dial again. A new MCP listen needs a new Firestorm start.
 - Gear sort flag items toggle. LEAP must read current flags before it commits them.
-- Protect and Unprotect exist on the list folder menu. The gallery menu has no Protect item. A gallery protect request is `rejected` unless the caller first leaves gallery or uses the list surface.
+- Protect and Unprotect exist on the list folder menu.
 - Firestorm Protect applies to folders. Items have no Protect menu. Item modify, copy, and transfer come from `inventory.get_permissions`.
 - Paste As Link stays disabled when the clipboard type cannot link, the source is Library, or the destination is a protected folder type.
 - `inventory.get_permissions` reads local model permissions. If the item is still loading, the reply says so.
@@ -323,7 +314,7 @@ Keep additive listener work, Outleap newline MCP, one LEAP session, typed wrappe
 
 1. Restore Delete confirm and right-click behaviour. Keep LEAP framing and stock agent behaviour.
 2. Open the default panel and read names and children through LEAP, Outleap, and MCP.
-3. Add UI state, tabs, filter, sort, selection, expand, view mode, single-folder enter and leave, and load state by calling existing public methods.
+3. Add UI state, tabs, filter, sort, selection, expand, and load state by calling existing public methods. Drive the default list tree only.
 4. Open the real menus, read the visible menu, then commit a live item.
 5. Add named writes through those real menu items, with guarded continuations. Include copy, cut, paste, paste as link, create link, protect, and unprotect.
 6. Add `inventory.get_permissions` and folder protect reads.
