@@ -59,9 +59,12 @@ PROMPT_ARGUMENTS = {
     "type": "object",
     "description": (
         "Optional prompt answer. Name one button with button, accept, option, or response."
-        " On inventory.continue_action and session.continue_quit, an answer that selects no button"
-        " returns rejected and keeps the continuation."
-        " On other inventory tools, that same answer returns awaiting_input and leaves the prompt open."
+        " On inventory.continue_action, an answer that selects no button returns rejected"
+        " and keeps the continuation."
+        " On session.continue_quit, omit arguments or send no button and the viewer answers Quit."
+        " A named quit answer that selects no button returns rejected and keeps the continuation."
+        " On other inventory tools, an answer that selects no button returns awaiting_input"
+        " and leaves the prompt open."
     ),
     "properties": {
         "button": {"type": "string", "description": "Button name from the prompt form."},
