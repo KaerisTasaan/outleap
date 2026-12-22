@@ -129,7 +129,8 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("firestorm-inventory", initialize["result"]["serverInfo"]["name"])
         names = [tool["name"] for tool in tools["result"]["tools"]]
         self.assertEqual(list(TOOLS), names)
-        self.assertEqual(38, len(names))
+        self.assertEqual(40, len(names))
+        self.assertNotIn("session.apply_defaults", names)
         self.assertNotIn("inventory.select_object", names)
         self.assertNotIn("inventory.enter_single_folder", names)
         self.assertNotIn("inventory.leave_single_folder", names)
@@ -148,6 +149,9 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
             "inventory.unprotect",
             "inventory.get_permissions",
             "session.continue_quit",
+            "session.set_autorespond",
+            "session.set_unavailable",
+            "session.set_autorespond_reply",
         ):
             self.assertIn(required, names)
 

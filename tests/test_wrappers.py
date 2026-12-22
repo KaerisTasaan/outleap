@@ -460,22 +460,45 @@ class TestWrappers(BaseClientTest):
         self.assertEqual({"result": "completed"}, await fut)
 
         agent_api = outleap.LLAgentAPI(self.client)
-        fut = agent_api.apply_session_defaults()
-        self.assertEqual("applySessionDefaults", self.protocol.sent_messages[-1]["data"]["op"])
+        fut = agent_api.set_autorespond(True)
+        self.assertEqual("setAutorespond", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(True, self.protocol.sent_messages[-1]["data"]["enabled"])
         self.protocol.inbound_messages.put_nowait(
             {
                 "pump": "reply_pump",
-                "data": {"autorespond": True, "unavailable": True, "reqid": 6},
+                "data": {"autorespond": True, "reqid": 6},
             }
         )
-        self.assertEqual({"autorespond": True, "unavailable": True}, await fut)
+        self.assertEqual({"autorespond": True}, await fut)
+
+        fut = agent_api.set_unavailable(True)
+        self.assertEqual("setUnavailable", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(True, self.protocol.sent_messages[-1]["data"]["enabled"])
+        self.protocol.inbound_messages.put_nowait(
+            {
+                "pump": "reply_pump",
+                "data": {"unavailable": True, "reqid": 7},
+            }
+        )
+        self.assertEqual({"unavailable": True}, await fut)
+
+        fut = agent_api.set_autorespond_reply("offline")
+        self.assertEqual("setAutorespondReply", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual("offline", self.protocol.sent_messages[-1]["data"]["message"])
+        self.protocol.inbound_messages.put_nowait(
+            {
+                "pump": "reply_pump",
+                "data": {"message": "offline", "reqid": 8},
+            }
+        )
+        self.assertEqual({"message": "offline"}, await fut)
 
         notes_api = outleap.LLNotificationsAPI(self.client)
         fut = notes_api.list_channel_notifications()
         self.assertEqual("listChannelNotifications", self.protocol.sent_messages[-1]["data"]["op"])
         self.assertEqual("Visible", self.protocol.sent_messages[-1]["data"]["channel"])
         self.protocol.inbound_messages.put_nowait(
-            {"pump": "reply_pump", "data": {"notifications": [], "reqid": 7}}
+            {"pump": "reply_pump", "data": {"notifications": [], "reqid": 9}}
         )
         self.assertEqual({"notifications": []}, await fut)
 
@@ -484,6 +507,6 @@ class TestWrappers(BaseClientTest):
         self.assertEqual("respondWithReply", self.protocol.sent_messages[-1]["data"]["op"])
         self.assertEqual(note_id, self.protocol.sent_messages[-1]["data"]["uuid"])
         self.protocol.inbound_messages.put_nowait(
-            {"pump": "reply_pump", "data": {"result": "completed", "reqid": 8}}
+            {"pump": "reply_pump", "data": {"result": "completed", "reqid": 10}}
         )
         self.assertEqual({"result": "completed"}, await fut)

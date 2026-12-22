@@ -51,7 +51,9 @@ WRITE_TOOLS = {
     "session.login",
     "session.quit",
     "session.continue_quit",
-    "session.apply_defaults",
+    "session.set_autorespond",
+    "session.set_unavailable",
+    "session.set_autorespond_reply",
     "notification.respond",
 }
 
@@ -589,13 +591,48 @@ TOOLS = {
             },
         },
     },
-    "session.apply_defaults": {
+    "session.set_autorespond": {
         "description": (
-            "Set Autorespond and Unavailable on. Return both values."
+            "Set the Autorespond check. enabled is required."
+            " True turns Autorespond on. False turns it off."
+            " Return the live autorespond value."
             " A viewer that is not ready returns rejected."
             + WRITE_TIMEOUT
         ),
-        "inputSchema": {"type": "object", "properties": {}},
+        "inputSchema": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"type": "boolean"}},
+        },
+    },
+    "session.set_unavailable": {
+        "description": (
+            "Set the Unavailable check. enabled is required."
+            " True turns Unavailable on. False turns it off."
+            " Return the live unavailable value."
+            " A viewer that is not ready returns rejected."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"type": "boolean"}},
+        },
+    },
+    "session.set_autorespond_reply": {
+        "description": (
+            "Set the Autorespond reply text. message is required."
+            " Return the live message."
+            " While Unavailable is on, an incoming IM uses the Unavailable reply."
+            " The Autorespond reply is sent when Autorespond is on and Unavailable is off."
+            " A viewer that is not ready returns rejected."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["message"],
+            "properties": {"message": {"type": "string"}},
+        },
     },
     "notification.list": {
         "description": (
@@ -1132,7 +1169,11 @@ class InventoryMCPServer:
             "session.continue_quit": lambda: self._app.continue_quit(
                 _uuid(args["continuation_id"]), args.get("arguments")
             ),
-            "session.apply_defaults": lambda: self._agent.apply_session_defaults(),
+            "session.set_autorespond": lambda: self._agent.set_autorespond(args.get("enabled")),
+            "session.set_unavailable": lambda: self._agent.set_unavailable(args.get("enabled")),
+            "session.set_autorespond_reply": lambda: self._agent.set_autorespond_reply(
+                args.get("message")
+            ),
             "notification.list": lambda: self._notifications.list_channel_notifications(
                 args.get("channel", "Visible")
             ),

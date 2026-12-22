@@ -82,7 +82,9 @@ MCP tools:
 - `session.wait_ready`
 - `session.quit`
 - `session.continue_quit`
-- `session.apply_defaults`
+- `session.set_autorespond`
+- `session.set_unavailable`
+- `session.set_autorespond_reply`
 - `notification.list`
 - `notification.respond`
 

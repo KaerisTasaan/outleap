@@ -554,9 +554,23 @@ class LLAgentAPI(LEAPAPIWrapper):
             params["position"] = list(position)
         self._client.void_command(self._pump_name, "requestTouch", params)
 
-    def apply_session_defaults(self) -> Awaitable[Dict]:
-        """Set Autorespond and Unavailable on and return both live values. LEAP: applySessionDefaults."""
-        return _viewer_reply(self._client.command(self._pump_name, "applySessionDefaults", {}))
+    def set_autorespond(self, enabled: bool) -> Awaitable[Dict]:
+        """Set the Autorespond check and return the live value. LEAP: setAutorespond."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setAutorespond", {"enabled": enabled})
+        )
+
+    def set_unavailable(self, enabled: bool) -> Awaitable[Dict]:
+        """Set the Unavailable check and return the live value. LEAP: setUnavailable."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setUnavailable", {"enabled": enabled})
+        )
+
+    def set_autorespond_reply(self, message: str) -> Awaitable[Dict]:
+        """Set the Autorespond reply text and return the live message. LEAP: setAutorespondReply."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setAutorespondReply", {"message": message})
+        )
 
 
 class LLFloaterRegAPI(LEAPAPIWrapper):
