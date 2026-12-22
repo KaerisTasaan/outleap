@@ -55,24 +55,86 @@ WRITE_TOOLS = {
     "notification.respond",
 }
 
+PROMPT_ARGUMENTS = {
+    "type": "object",
+    "description": (
+        "Optional prompt answer. Name one button with button, accept, option, or response."
+        " On inventory.continue_action and session.continue_quit, an answer that selects no button"
+        " returns rejected and keeps the continuation."
+        " On other inventory tools, that same answer returns awaiting_input and leaves the prompt open."
+    ),
+    "properties": {
+        "button": {"type": "string", "description": "Button name from the prompt form."},
+        "accept": {
+            "type": "boolean",
+            "description": (
+                "True selects the default button, or the first button."
+                " False selects the last button."
+                " On ConfirmQuit, true is Quit and false is Do not Quit."
+            ),
+        },
+        "option": {"type": "integer", "description": "Button index on the prompt form."},
+        "response": {"type": "object", "description": "Raw prompt response map."},
+    },
+}
+
+WRITE_TIMEOUT = (
+    " A timeout or a cancel after this call is sent returns unknown outcome. Do not retry that call."
+)
+READ_TIMEOUT = " A timeout returns LEAP request timed out."
+USER_ID = " A Library UUID or a UUID outside user Inventory returns rejected."
+OPEN_PROMPT = (
+    " While an inventory prompt is open, this call returns rejected with that continuation_id."
+    " Answer the prompt with inventory.continue_action first."
+)
+MENU_WRITE = (
+    " The reply result is completed, rejected, stale, dispatched, or awaiting_input."
+    " awaiting_input includes continuation_id and the prompt form."
+    " Answer that prompt with inventory.continue_action."
+    " A disabled menu item returns rejected and the actions list. Read enabled on that list."
+    " Do not retry the write. Read the menu again for the current enabled value."
+    + OPEN_PROMPT
+    + USER_ID
+    + WRITE_TIMEOUT
+)
+SAME_CALL_PROMPT = (
+    " arguments can answer a prompt in the same call."
+    " If arguments do not select a button, the reply is awaiting_input and the prompt stays open."
+)
+
 TOOLS = {
     "inventory.open_panel": {
-        "description": "Open the default inventory floater. Leave single-folder view if that view is on.",
+        "description": (
+            "Open the default inventory floater. Leave single-folder view if that view is on."
+            " The reply result is completed, incomplete, or rejected."
+            " A wait that expires returns rejected."
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     "inventory.get_ui_state": {
-        "description": "Return bounded live inventory UI state.",
+        "description": (
+            "Return bounded live inventory UI state."
+            " max_rows defaults to 100 and must be 1 through 100."
+            " The reply can be incomplete. Read get_load_state, then read again."
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"max_rows": {"type": "integer", "minimum": 1, "maximum": 100}},
         },
     },
     "inventory.get_root": {
-        "description": "Return the user Inventory root UUID.",
+        "description": "Return the user Inventory root UUID." + READ_TIMEOUT,
         "inputSchema": {"type": "object", "properties": {}},
     },
     "inventory.get_items_info": {
-        "description": "Return model info for given user-Inventory UUIDs.",
+        "description": (
+            "Return model info for given user-Inventory UUIDs."
+            " A missing item returns incomplete."
+            + USER_ID
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["item_ids"],
@@ -80,19 +142,31 @@ TOOLS = {
         },
     },
     "inventory.get_direct_descendants": {
-        "description": "Return a bounded page of direct children of one user-Inventory folder.",
+        "description": (
+            "Return one page of direct children of one user-Inventory folder."
+            " limit defaults to 100 and is clamped to 1 through 100."
+            " A truncated page returns cursor. Pass that cursor back for the next page."
+            " The reply can be incomplete while the folder is still loading."
+            + USER_ID
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
             "properties": {
                 "folder_id": {"type": "string"},
-                "limit": {"type": "integer", "minimum": 1},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "cursor": {"type": "string"},
             },
         },
     },
     "inventory.expand_folder": {
-        "description": "Expand one folder.",
+        "description": (
+            "Expand one folder. The reply includes expanded."
+            + OPEN_PROMPT
+            + USER_ID
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
@@ -100,7 +174,12 @@ TOOLS = {
         },
     },
     "inventory.collapse_folder": {
-        "description": "Collapse one folder.",
+        "description": (
+            "Collapse one folder. The reply includes expanded."
+            + OPEN_PROMPT
+            + USER_ID
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
@@ -108,7 +187,12 @@ TOOLS = {
         },
     },
     "inventory.set_filter": {
-        "description": "Set the filter on the active inventory tab. Return the filter the viewer kept.",
+        "description": (
+            "Set the filter on the active inventory tab. Return the filter the viewer kept."
+            " The reply can be incomplete."
+            + OPEN_PROMPT
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["filter"],
@@ -116,22 +200,53 @@ TOOLS = {
         },
     },
     "inventory.set_tab": {
-        "description": "Select Inventory, Recent, Worn, or Favorites. Show a hidden tab first.",
+        "description": (
+            "Select Inventory, Recent, Worn, or Favorites."
+            " All Items, Recent Items, and Worn Items name the same tabs."
+            " Show a hidden tab first."
+            " If the tab show ran and the tab is not yet visible, the reply is dispatched."
+            + OPEN_PROMPT
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["tab"],
-            "properties": {"tab": {"type": "string"}},
+            "properties": {
+                "tab": {
+                    "type": "string",
+                    "enum": [
+                        "Inventory",
+                        "All Items",
+                        "Recent",
+                        "Recent Items",
+                        "Worn",
+                        "Worn Items",
+                        "Favorites",
+                    ],
+                }
+            },
         },
     },
     "inventory.get_load_state": {
-        "description": "Report folder completeness, item readiness, and user-inventory fetch progress.",
+        "description": (
+            "Report folder completeness, item readiness, and user-inventory fetch progress."
+            " An unfinished folder or a loading item returns incomplete."
+            + USER_ID
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"folder_id": {"type": "string"}, "item_id": {"type": "string"}},
         },
     },
     "inventory.set_sort": {
-        "description": "Set sort flags to the requested values.",
+        "description": (
+            "Set sort flags to the requested values. An omitted flag stays as it is."
+            " sort_by date, recent, or most recent sorts by date. Any other sort_by sorts by name."
+            " The reply returns the sort the viewer kept."
+            + OPEN_PROMPT
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -142,7 +257,14 @@ TOOLS = {
         },
     },
     "inventory.select": {
-        "description": "Replace selection. Return the selection the viewer kept.",
+        "description": (
+            "Replace the selection. Open ancestor folders, then select each row."
+            " Wait until each row is visible. Return the selection the viewer kept."
+            " A wait that expires returns rejected."
+            + OPEN_PROMPT
+            + USER_ID
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["object_ids"],
@@ -150,7 +272,14 @@ TOOLS = {
         },
     },
     "inventory.add_to_selection": {
-        "description": "Add to selection. Return the selection the viewer kept.",
+        "description": (
+            "Add rows to the selection. Open ancestor folders, then select each row."
+            " A row that is already selected stays selected. Return the selection the viewer kept."
+            " A wait that expires returns rejected."
+            + OPEN_PROMPT
+            + USER_ID
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["object_ids"],
@@ -158,7 +287,14 @@ TOOLS = {
         },
     },
     "inventory.remove_from_selection": {
-        "description": "Remove from selection. Return the selection the viewer kept.",
+        "description": (
+            "Remove rows from the selection. Ancestor folders stay as they are."
+            " A row the list has not built is left unchanged."
+            " Return the selection the viewer kept."
+            + OPEN_PROMPT
+            + USER_ID
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["object_ids"],
@@ -166,14 +302,28 @@ TOOLS = {
         },
     },
     "inventory.open_menu": {
-        "description": "Open the real context, gear, or Add menu for the current selection. Return a menu token.",
+        "description": (
+            "Open the context, gear, or Add menu. menu defaults to context."
+            " Any other menu value opens the context menu."
+            " A context row that is not yet in view is waited for. The menu opens once."
+            " The reply includes menu_token and actions. Each action has enabled."
+            " Read enabled. Keep menu_token for get_context_actions, invoke_context_action, and close_menu."
+            + OPEN_PROMPT
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"menu": {"type": "string"}},
+            "properties": {"menu": {"type": "string", "enum": ["context", "gear", "add"]}},
         },
     },
     "inventory.get_context_actions": {
-        "description": "Read the open real menu bound to that token.",
+        "description": (
+            "Read the open menu bound to menu_token. Each action has enabled."
+            " Read enabled on this reply. Call this again to read the current enabled value."
+            " The reply can be incomplete."
+            " A token that does not match the live menu returns stale. Open the menu again."
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["menu_token"],
@@ -181,114 +331,180 @@ TOOLS = {
         },
     },
     "inventory.invoke_context_action": {
-        "description": "Commit one enabled item on that bound menu.",
+        "description": (
+            "Commit one item on the bound menu. Read enabled first. Commit only an enabled item."
+            " A disabled item returns rejected and leaves the menu open."
+            " Show Library returns unsupported."
+            + SAME_CALL_PROMPT
+            + MENU_WRITE
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["menu_token", "action_id"],
             "properties": {
                 "menu_token": {"type": "string"},
                 "action_id": {"type": "string"},
-                "arguments": {"type": "object"},
+                "arguments": PROMPT_ARGUMENTS,
             },
         },
     },
     "inventory.close_menu": {
-        "description": "Close the open menu.",
+        "description": (
+            "Close the open menu. A token that does not match the live menu returns stale."
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"menu_token": {"type": "string"}},
         },
     },
     "inventory.continue_action": {
-        "description": "Answer a prompt owned by an inventory command.",
+        "description": (
+            "Answer the prompt bound to continuation_id."
+            " arguments must select one prompt button."
+            " An answer that selects no button returns rejected and keeps the continuation."
+            " A mismatch returns stale and keeps the continuation while the prompt stays open."
+            " Answer the same continuation_id again."
+            " If the prompt is gone, the reply is stale and the continuation is cleared."
+            " A delete answer that does not proceed returns completed with reason delete cancelled."
+            " A cut answer that does not proceed returns completed with reason cut cancelled."
+            " A rename answer that does not proceed returns completed with reason rename cancelled."
+            " A paste answer that does not proceed returns completed."
+            " An accepted delete can return completed, incomplete, or dispatched."
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["continuation_id"],
             "properties": {
                 "continuation_id": {"type": "string"},
-                "arguments": {"type": "object"},
+                "arguments": PROMPT_ARGUMENTS,
             },
         },
     },
     "inventory.rename": {
-        "description": "Rename one inventory object. Supply the new name.",
+        "description": (
+            "Rename one inventory object. Supply the new name."
+            " The name must be non-empty printable ASCII and must not contain a pipe."
+            + SAME_CALL_PROMPT
+            + " A rename answer that does not proceed returns completed with reason rename cancelled."
+            + MENU_WRITE
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["object_id", "name"],
             "properties": {
                 "object_id": {"type": "string"},
                 "name": {"type": "string"},
-                "arguments": {"type": "object"},
+                "arguments": PROMPT_ARGUMENTS,
             },
         },
     },
     "inventory.create_folder": {
-        "description": "Create a folder. Supply the folder name. Optional destination folder.",
+        "description": (
+            "Create a folder. Supply the folder name. Optional folder_id is the destination."
+            " Omit folder_id to create in the user Inventory root."
+            " The name must be non-empty printable ASCII and must not contain a pipe."
+            " The command does not read a prompt answer."
+            " If the new folder is not yet renamed, the reply can be dispatched with next_step rename."
+            + MENU_WRITE
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["name"],
             "properties": {
                 "name": {"type": "string"},
                 "folder_id": {"type": "string"},
-                "arguments": {"type": "object"},
             },
         },
     },
     "inventory.delete": {
-        "description": "Delete the current selection.",
+        "description": (
+            "Delete the current selection through the Delete menu item."
+            " Wait until the row is ready, then commit Delete once."
+            " A disabled Delete returns rejected with reason Delete is disabled and the actions list."
+            + SAME_CALL_PROMPT
+            + " A delete answer that does not proceed returns completed with reason delete cancelled."
+            + MENU_WRITE
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"arguments": {"type": "object"}},
+            "properties": {"arguments": PROMPT_ARGUMENTS},
         },
     },
     "inventory.copy": {
-        "description": "Commit Copy on the current selection.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"arguments": {"type": "object"}},
-        },
+        "description": (
+            "Commit Copy on the current selection. The command does not read a prompt answer."
+            " A disabled Copy returns rejected and the actions list."
+            + MENU_WRITE
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
     },
     "inventory.cut": {
-        "description": "Commit Cut on the current selection.",
+        "description": (
+            "Commit Cut on the current selection."
+            " A disabled Cut returns rejected with reason Cut is disabled and the actions list."
+            + SAME_CALL_PROMPT
+            + " A cut answer that does not proceed returns completed with reason cut cancelled."
+            + MENU_WRITE
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"arguments": {"type": "object"}},
+            "properties": {"arguments": PROMPT_ARGUMENTS},
         },
     },
     "inventory.paste": {
-        "description": "Commit Paste into the destination folder.",
+        "description": (
+            "Commit Paste into the destination folder."
+            + SAME_CALL_PROMPT
+            + " A paste that may be partial returns completed_partial."
+            " Inspect the destination after that reply."
+            + MENU_WRITE
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
-            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
+            "properties": {"folder_id": {"type": "string"}, "arguments": PROMPT_ARGUMENTS},
         },
     },
     "inventory.paste_link": {
-        "description": "Commit Paste As Link into the destination folder.",
+        "description": (
+            "Commit Paste As Link into the destination folder."
+            + SAME_CALL_PROMPT
+            + " A paste that may be partial returns completed_partial."
+            " Inspect the destination after that reply."
+            + MENU_WRITE
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
-            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
+            "properties": {"folder_id": {"type": "string"}, "arguments": PROMPT_ARGUMENTS},
         },
     },
     "inventory.protect": {
-        "description": "Commit Protect on a folder.",
+        "description": "Commit Protect on a folder." + SAME_CALL_PROMPT + MENU_WRITE,
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
-            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
+            "properties": {"folder_id": {"type": "string"}, "arguments": PROMPT_ARGUMENTS},
         },
     },
     "inventory.unprotect": {
-        "description": "Commit Unprotect on a folder.",
+        "description": "Commit Unprotect on a folder." + SAME_CALL_PROMPT + MENU_WRITE,
         "inputSchema": {
             "type": "object",
             "required": ["folder_id"],
-            "properties": {"folder_id": {"type": "string"}, "arguments": {"type": "object"}},
+            "properties": {"folder_id": {"type": "string"}, "arguments": PROMPT_ARGUMENTS},
         },
     },
     "inventory.get_permissions": {
-        "description": "Read modify, copy, and transfer flags. No UI change.",
+        "description": (
+            "Read flags for one user-Inventory object. No UI change."
+            " A folder returns protected. An item returns modify, copy, and transfer."
+            " A loading item returns incomplete."
+            + USER_ID
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["object_id"],
@@ -296,7 +512,14 @@ TOOLS = {
         },
     },
     "inventory.resolve_link": {
-        "description": "Resolve one inventory link.",
+        "description": (
+            "Resolve one inventory link."
+            " An unloaded target returns incomplete."
+            " A target outside user Inventory returns unsupported."
+            " A broken link returns rejected."
+            + USER_ID
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["object_id"],
@@ -304,48 +527,88 @@ TOOLS = {
         },
     },
     "session.login": {
-        "description": "Commit the live Log In button.",
+        "description": (
+            "Commit the live Log In button while the viewer waits for login."
+            " Then call session.wait_ready."
+            " A viewer that is not waiting for login returns rejected."
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.login_state": {
-        "description": "Read StartupState.",
+        "description": "Read StartupState." + READ_TIMEOUT,
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.wait_ready": {
-        "description": "Wait until the viewer reports STATE_STARTED.",
+        "description": (
+            "Wait until the viewer reports STATE_STARTED."
+            " timeout_seconds defaults to 120 and must be greater than 0 and at most 300."
+            " A wait that expires returns rejected."
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"timeout_seconds": {"type": "number"}},
+            "properties": {
+                "timeout_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 300}
+            },
         },
     },
     "session.quit": {
-        "description": "Run File Quit.",
+        "description": (
+            "Run File Quit."
+            " ConfirmQuit returns awaiting_input and continuation_id."
+            " Answer that prompt with session.continue_quit."
+            " If no ConfirmQuit opens, the reply is completed with reason quit requested."
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.continue_quit": {
-        "description": "Answer the bound ConfirmQuit.",
+        "description": (
+            "Answer the bound ConfirmQuit. continuation_id is required."
+            " Omit arguments, or send arguments with no button, and the viewer answers Quit."
+            " A named answer that selects no button returns rejected and keeps the continuation."
+            " A missing or wrong continuation_id returns stale and keeps the continuation."
+            " A valid answer returns completed with reason quit requested."
+            " Read session.login_state to see whether the viewer is still up."
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["continuation_id"],
             "properties": {
                 "continuation_id": {"type": "string"},
-                "arguments": {"type": "object"},
+                "arguments": PROMPT_ARGUMENTS,
             },
         },
     },
     "session.apply_defaults": {
-        "description": "Set Autorespond and Unavailable on. Return both values.",
+        "description": (
+            "Set Autorespond and Unavailable on. Return both values."
+            " A viewer that is not ready returns rejected."
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     "notification.list": {
-        "description": "List visible notifications.",
+        "description": (
+            "List notifications on one channel. channel defaults to Visible."
+            " The reply result is completed. An unknown channel returns no notifications list."
+            + READ_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"channel": {"type": "string"}},
         },
     },
     "notification.respond": {
-        "description": "Answer a standalone notification. Refuse a prompt owned by inventory or quit.",
+        "description": (
+            "Answer a standalone notification. Refuse a prompt owned by inventory or quit."
+            " Answer an owned inventory prompt with inventory.continue_action."
+            " Answer an owned quit prompt with session.continue_quit."
+            " A closed notification returns stale."
+            + WRITE_TIMEOUT
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["uuid", "response"],
@@ -379,7 +642,7 @@ def _uuid_list(values: Any) -> list:
 
 
 def map_viewer_reply(reply: Dict[str, Any]) -> Dict[str, Any]:
-    """Keep viewer result values distinct and add inspect messages from the plan."""
+    """Keep viewer result values distinct and add inspect messages when the reply has none."""
     mapped = dict(reply)
     result = mapped.get("result")
     if (
@@ -837,10 +1100,9 @@ class InventoryMCPServer:
             "inventory.create_folder": lambda: self._inventory.create_folder(
                 args["name"],
                 _uuid(args["folder_id"]) if args.get("folder_id") else None,
-                args.get("arguments"),
             ),
             "inventory.delete": lambda: self._inventory.delete_selection(args.get("arguments")),
-            "inventory.copy": lambda: self._inventory.copy_selection(args.get("arguments")),
+            "inventory.copy": lambda: self._inventory.copy_selection(),
             "inventory.cut": lambda: self._inventory.cut_selection(args.get("arguments")),
             "inventory.paste": lambda: self._inventory.paste_into(
                 _uuid(args["folder_id"]), args.get("arguments")
