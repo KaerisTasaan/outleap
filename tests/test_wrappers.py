@@ -291,11 +291,10 @@ class TestWrappers(BaseClientTest):
         inventory_api = outleap.LLInventoryAPI(self.client)
         object_id = uuid.uuid4()
 
-        fut = inventory_api.get_context_actions(object_id)
+        fut = inventory_api.get_context_actions("menu-1")
         self.assertEqual("getContextActions", self.protocol.sent_messages[-1]["data"]["op"])
-        self.protocol.inbound_messages.put_nowait(
-            {"pump": "reply_pump", "data": {"actions": [], "reqid": 1}}
-        )
+        self.assertEqual("menu-1", self.protocol.sent_messages[-1]["data"]["menu_token"])
+        self.protocol.inbound_messages.put_nowait({"pump": "reply_pump", "data": {"actions": [], "reqid": 1}})
         self.assertEqual({"actions": []}, await fut)
 
         fut = inventory_api.resolve_link(object_id)
@@ -304,3 +303,210 @@ class TestWrappers(BaseClientTest):
             {"pump": "reply_pump", "data": {"status": "resolved", "reqid": 2}}
         )
         self.assertEqual({"status": "resolved"}, await fut)
+
+    async def test_inventory_write_wrapper_signatures(self):
+        self._write_welcome()
+        await self.client.connect()
+
+        inventory_api = outleap.LLInventoryAPI(self.client)
+        object_id = uuid.uuid4()
+        folder_id = uuid.uuid4()
+        continuation_id = uuid.uuid4()
+
+        cases = [
+            (lambda: inventory_api.select_objects([object_id]), "selectObjects", {"object_ids": [object_id]}),
+            (
+                lambda: inventory_api.add_to_selection([object_id]),
+                "addToSelection",
+                {"object_ids": [object_id]},
+            ),
+            (
+                lambda: inventory_api.remove_from_selection([object_id]),
+                "removeFromSelection",
+                {"object_ids": [object_id]},
+            ),
+            (
+                lambda: inventory_api.set_sort(sort_by="name", folders_always_by_name=True),
+                "setSort",
+                {"sort_by": "name", "folders_always_by_name": True},
+            ),
+            (
+                lambda: inventory_api.invoke_context_action("menu-1", "delete"),
+                "invokeContextAction",
+                {"menu_token": "menu-1", "action_id": "delete"},
+            ),
+            (
+                lambda: inventory_api.continue_action(continuation_id, {"ok": True}),
+                "continueAction",
+                {"continuation_id": continuation_id, "arguments": {"ok": True}},
+            ),
+            (
+                lambda: inventory_api.rename_object(object_id, "Coat"),
+                "renameObject",
+                {"object_id": object_id, "name": "Coat"},
+            ),
+            (lambda: inventory_api.create_folder("Clothes"), "createFolder", {"name": "Clothes"}),
+            (lambda: inventory_api.delete_selection(), "deleteSelection", {}),
+            (lambda: inventory_api.open_panel(), "openPanel", {}),
+            (lambda: inventory_api.get_root(), "getRoot", {}),
+            (lambda: inventory_api.set_tab("Inventory"), "setTab", {"tab": "Inventory"}),
+            (
+                lambda: inventory_api.get_load_state(folder_id=folder_id),
+                "getLoadState",
+                {"folder_id": folder_id},
+            ),
+            (lambda: inventory_api.open_menu("gear"), "openMenu", {"menu": "gear"}),
+            (lambda: inventory_api.close_menu("menu-1"), "closeMenu", {"menu_token": "menu-1"}),
+            (lambda: inventory_api.copy_selection(), "copySelection", {}),
+            (lambda: inventory_api.cut_selection(), "cutSelection", {}),
+            (lambda: inventory_api.paste_into(folder_id), "pasteInto", {"folder_id": folder_id}),
+            (lambda: inventory_api.paste_link_into(folder_id), "pasteLinkInto", {"folder_id": folder_id}),
+            (lambda: inventory_api.protect_folder(folder_id), "protectFolder", {"folder_id": folder_id}),
+            (lambda: inventory_api.unprotect_folder(folder_id), "unprotectFolder", {"folder_id": folder_id}),
+            (lambda: inventory_api.get_permissions(object_id), "getPermissions", {"object_id": object_id}),
+            (
+                lambda: inventory_api.get_user_items_info([object_id]),
+                "getUserItemsInfo",
+                {"item_ids": [object_id]},
+            ),
+            (
+                lambda: inventory_api.get_user_direct_descendants(folder_id, limit=10, cursor="c1"),
+                "getUserDirectDescendants",
+                {"folder_id": folder_id, "limit": 10, "cursor": "c1"},
+            ),
+            (lambda: inventory_api.get_items_info([object_id]), "getItemsInfo", {"item_ids": [object_id]}),
+            (
+                lambda: inventory_api.get_direct_descendants(folder_id),
+                "getDirectDescendants",
+                {"folder_id": folder_id},
+            ),
+        ]
+        for index, (call, op, payload) in enumerate(cases, start=1):
+            fut = call()
+            sent = self.protocol.sent_messages[-1]
+            self.assertEqual("LLInventory", sent["pump"])
+            self.assertEqual(op, sent["data"]["op"])
+            for key, value in payload.items():
+                self.assertEqual(value, sent["data"][key])
+            self.assertEqual("reply_pump", sent["data"]["reply"])
+            self.protocol.inbound_messages.put_nowait(
+                {"pump": "reply_pump", "data": {"result": "completed", "reqid": index}}
+            )
+            self.assertEqual({"result": "completed"}, await fut)
+
+        self.assertFalse(hasattr(inventory_api, "select_object"))
+        self.assertFalse(hasattr(inventory_api, "delete_object"))
+        self.assertFalse(hasattr(inventory_api, "move_object"))
+        self.assertFalse(hasattr(inventory_api, "move_objects"))
+        self.assertFalse(hasattr(inventory_api, "create_link"))
+        self.assertFalse(hasattr(inventory_api, "enter_single_folder"))
+        self.assertFalse(hasattr(inventory_api, "leave_single_folder"))
+        self.assertFalse(hasattr(inventory_api, "set_view_mode"))
+
+    async def test_session_and_notification_wrapper_signatures(self):
+        self._write_welcome()
+        await self.client.connect()
+
+        login_api = outleap.LLPanelLoginAPI(self.client)
+        fut = login_api.commit_login()
+        self.assertEqual("LLPanelLogin", self.protocol.sent_messages[-1]["pump"])
+        self.assertEqual("commitLogin", self.protocol.sent_messages[-1]["data"]["op"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"result": "started", "reqid": 1}}
+        )
+        self.assertEqual({"result": "started"}, await fut)
+        self.assertFalse(hasattr(login_api, "click_connect"))
+
+        startup_api = outleap.LLStartUpAPI(self.client)
+        startup_api.post_startup_state()
+        self.assertEqual("LLStartUp", self.protocol.sent_messages[-1]["pump"])
+        self.assertEqual("postStartupState", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertNotIn("reply", self.protocol.sent_messages[-1]["data"])
+        self.assertNotIn("reqid", self.protocol.sent_messages[-1]["data"])
+
+        fut = startup_api.get_startup_state()
+        self.assertEqual("LLStartUp", self.protocol.sent_messages[-1]["pump"])
+        self.assertEqual("getStartupState", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual("reply_pump", self.protocol.sent_messages[-1]["data"]["reply"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"str": "STATE_STARTED", "reqid": 2}}
+        )
+        self.assertEqual({"str": "STATE_STARTED"}, await fut)
+
+        fut = startup_api.wait_ready(12)
+        self.assertEqual("waitReady", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(12, self.protocol.sent_messages[-1]["data"]["timeout_seconds"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"result": "completed", "state": "STATE_STARTED", "reqid": 3}}
+        )
+        self.assertEqual({"result": "completed", "state": "STATE_STARTED"}, await fut)
+
+        app_api = outleap.LLAppViewerAPI(self.client)
+        fut = app_api.user_quit()
+        self.assertEqual("userQuit", self.protocol.sent_messages[-1]["data"]["op"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"result": "awaiting_input", "reqid": 4}}
+        )
+        self.assertEqual({"result": "awaiting_input"}, await fut)
+
+        continuation = uuid.uuid4()
+        fut = app_api.continue_quit(continuation, {"ok": True})
+        self.assertEqual("continueQuit", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(continuation, self.protocol.sent_messages[-1]["data"]["continuation_id"])
+        self.assertEqual({"ok": True}, self.protocol.sent_messages[-1]["data"]["arguments"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"result": "completed", "reqid": 5}}
+        )
+        self.assertEqual({"result": "completed"}, await fut)
+
+        agent_api = outleap.LLAgentAPI(self.client)
+        fut = agent_api.set_autorespond(True)
+        self.assertEqual("setAutorespond", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(True, self.protocol.sent_messages[-1]["data"]["enabled"])
+        self.protocol.inbound_messages.put_nowait(
+            {
+                "pump": "reply_pump",
+                "data": {"autorespond": True, "reqid": 6},
+            }
+        )
+        self.assertEqual({"autorespond": True}, await fut)
+
+        fut = agent_api.set_unavailable(True)
+        self.assertEqual("setUnavailable", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(True, self.protocol.sent_messages[-1]["data"]["enabled"])
+        self.protocol.inbound_messages.put_nowait(
+            {
+                "pump": "reply_pump",
+                "data": {"unavailable": True, "reqid": 7},
+            }
+        )
+        self.assertEqual({"unavailable": True}, await fut)
+
+        fut = agent_api.set_autorespond_reply("offline")
+        self.assertEqual("setAutorespondReply", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual("offline", self.protocol.sent_messages[-1]["data"]["message"])
+        self.protocol.inbound_messages.put_nowait(
+            {
+                "pump": "reply_pump",
+                "data": {"message": "offline", "reqid": 8},
+            }
+        )
+        self.assertEqual({"message": "offline"}, await fut)
+
+        notes_api = outleap.LLNotificationsAPI(self.client)
+        fut = notes_api.list_channel_notifications()
+        self.assertEqual("listChannelNotifications", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual("Visible", self.protocol.sent_messages[-1]["data"]["channel"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"notifications": [], "reqid": 9}}
+        )
+        self.assertEqual({"notifications": []}, await fut)
+
+        note_id = uuid.uuid4()
+        fut = notes_api.respond_with_reply(note_id, {"ok": True})
+        self.assertEqual("respondWithReply", self.protocol.sent_messages[-1]["data"]["op"])
+        self.assertEqual(note_id, self.protocol.sent_messages[-1]["data"]["uuid"])
+        self.protocol.inbound_messages.put_nowait(
+            {"pump": "reply_pump", "data": {"result": "completed", "reqid": 10}}
+        )
+        self.assertEqual({"result": "completed"}, await fut)

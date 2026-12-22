@@ -117,6 +117,17 @@ class ProtocolTests(BaseClientTest):
                 )
             )
 
+    async def test_late_duplicate_reply_is_ignored(self):
+        self._write_welcome()
+        await self.client.connect()
+        fut = self.client.command("foopump", "baz", {"bar": 1})
+        reqid = self.protocol.sent_messages[-1]["data"]["reqid"]
+        fut.set_result({"foo": 1})
+        self.client._reply_futs[reqid] = fut
+        handled = self.client.handle_message({"pump": "reply_pump", "data": {"foo": 2, "reqid": reqid}})
+        self.assertTrue(handled)
+        self.assertEqual({"foo": 1}, fut.result())
+
     async def test_handle_reply_no_reqid(self):
         self._write_welcome()
         async with self.client:

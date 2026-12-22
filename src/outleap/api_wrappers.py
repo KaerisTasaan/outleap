@@ -40,6 +40,11 @@ async def _response_handler(data_fut: Awaitable[Dict]) -> Dict:
     return response
 
 
+async def _viewer_reply(data_fut: Awaitable[Dict]) -> Dict:
+    """Return the viewer reply, including rejected and other result values."""
+    return await data_fut
+
+
 async def _data_unwrapper(data_fut: Awaitable[Dict], inner_elem: str) -> Any:
     """Unwraps part of the data future while allowing the request itself to remain synchronous"""
     # We want the request to be sent immediately, without requiring the request to be `await`ed first,
@@ -549,6 +554,24 @@ class LLAgentAPI(LEAPAPIWrapper):
             params["position"] = list(position)
         self._client.void_command(self._pump_name, "requestTouch", params)
 
+    def set_autorespond(self, enabled: bool) -> Awaitable[Dict]:
+        """Set the Autorespond check and return the live value. LEAP: setAutorespond."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setAutorespond", {"enabled": enabled})
+        )
+
+    def set_unavailable(self, enabled: bool) -> Awaitable[Dict]:
+        """Set the Unavailable check and return the live value. LEAP: setUnavailable."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setUnavailable", {"enabled": enabled})
+        )
+
+    def set_autorespond_reply(self, message: str) -> Awaitable[Dict]:
+        """Set the Autorespond reply text and return the live message. LEAP: setAutorespondReply."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setAutorespondReply", {"message": message})
+        )
+
 
 class LLFloaterRegAPI(LEAPAPIWrapper):
     PUMP_NAME = "LLFloaterReg"
@@ -714,6 +737,19 @@ class LLAppViewerAPI(LEAPAPIWrapper):
     def force_quit(self):
         self._client.void_command(self._pump_name, "forceQuit")
 
+    def user_quit(self) -> Awaitable[Dict]:
+        """Ask the viewer to quit through the File.Quit path. LEAP: userQuit."""
+        return _viewer_reply(self._client.command(self._pump_name, "userQuit", {}))
+
+    def continue_quit(
+        self, continuation_id: uuid.UUID, arguments: Optional[Dict] = None
+    ) -> Awaitable[Dict]:
+        """Answer the bound ConfirmQuit. LEAP: continueQuit."""
+        payload: Dict = {"continuation_id": continuation_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "continueQuit", payload))
+
 
 class LLTeleportHandlerAPI(LEAPAPIWrapper):
     PUMP_NAME = "LLTeleportHandler"
@@ -846,59 +882,275 @@ class LLInventoryAPI(LEAPAPIWrapper):
         return _response_handler(fut)
 
     def get_ui_state(self, max_rows: int = MAX_UI_STATE_ROWS) -> Awaitable[Dict]:
-        """Return the bounded state and visible rows of the active inventory panel."""
+        """Return bounded live inventory UI state. LEAP: getUIState."""
         if not 1 <= max_rows <= self.MAX_UI_STATE_ROWS:
             raise ValueError(f"max_rows must be between 1 and {self.MAX_UI_STATE_ROWS}")
-        return _response_handler(
-            self._client.command(self._pump_name, "getUIState", {"max_rows": max_rows})
+        return _viewer_reply(self._client.command(self._pump_name, "getUIState", {"max_rows": max_rows}))
+
+    def get_root(self) -> Awaitable[Dict]:
+        """Return the user Inventory root UUID. LEAP: getRoot."""
+        return _viewer_reply(self._client.command(self._pump_name, "getRoot", {}))
+
+    def get_user_items_info(self, item_ids: Sequence[uuid.UUID]) -> Awaitable[Dict]:
+        """Return scoped user-Inventory info for the given UUIDs. LEAP: getUserItemsInfo."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "getUserItemsInfo", {"item_ids": list(item_ids)})
         )
+
+    def get_user_direct_descendants(
+        self,
+        folder_id: uuid.UUID,
+        /,
+        *,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> Awaitable[Dict]:
+        """Return a bounded page of scoped user-Inventory children. LEAP: getUserDirectDescendants."""
+        payload: Dict = {"folder_id": folder_id}
+        if limit is not None:
+            payload["limit"] = limit
+        if cursor is not None:
+            payload["cursor"] = cursor
+        return _viewer_reply(self._client.command(self._pump_name, "getUserDirectDescendants", payload))
 
     def expand_folder(self, folder_id: uuid.UUID) -> Awaitable[Dict]:
-        """Expand a folder in the active inventory panel."""
-        return _response_handler(
-            self._client.command(self._pump_name, "expandFolder", {"folder_id": folder_id})
-        )
+        """Expand one folder. LEAP: expandFolder."""
+        return _viewer_reply(self._client.command(self._pump_name, "expandFolder", {"folder_id": folder_id}))
 
     def collapse_folder(self, folder_id: uuid.UUID) -> Awaitable[Dict]:
-        """Collapse a folder in the active inventory panel."""
-        return _response_handler(
+        """Collapse one folder. LEAP: collapseFolder."""
+        return _viewer_reply(
             self._client.command(self._pump_name, "collapseFolder", {"folder_id": folder_id})
         )
 
-    def select_object(self, object_id: uuid.UUID) -> Awaitable[Dict]:
-        """Select an inventory object in the active inventory panel."""
-        return _response_handler(
-            self._client.command(self._pump_name, "selectObject", {"object_id": object_id})
+    def select_objects(self, object_ids: Sequence[uuid.UUID]) -> Awaitable[Dict]:
+        """Replace selection. LEAP: selectObjects."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "selectObjects", {"object_ids": list(object_ids)})
+        )
+
+    def add_to_selection(self, object_ids: Sequence[uuid.UUID]) -> Awaitable[Dict]:
+        """Add to selection. LEAP: addToSelection."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "addToSelection", {"object_ids": list(object_ids)})
+        )
+
+    def remove_from_selection(self, object_ids: Sequence[uuid.UUID]) -> Awaitable[Dict]:
+        """Remove from selection. LEAP: removeFromSelection."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "removeFromSelection", {"object_ids": list(object_ids)})
         )
 
     def set_filter(self, filter_text: str) -> Awaitable[Dict]:
-        """Set the active inventory panel filter text."""
-        return _response_handler(
-            self._client.command(self._pump_name, "setFilter", {"filter": filter_text})
+        """Set the filter on the active inventory tab. LEAP: setFilter."""
+        return _viewer_reply(self._client.command(self._pump_name, "setFilter", {"filter": filter_text}))
+
+    def set_tab(self, tab: str) -> Awaitable[Dict]:
+        """Select Inventory, Recent, Worn, or Favorites. LEAP: setTab."""
+        return _viewer_reply(self._client.command(self._pump_name, "setTab", {"tab": tab}))
+
+    def get_load_state(
+        self,
+        /,
+        *,
+        folder_id: Optional[uuid.UUID] = None,
+        item_id: Optional[uuid.UUID] = None,
+    ) -> Awaitable[Dict]:
+        """Report folder, item, and user-inventory load state. LEAP: getLoadState."""
+        payload: Dict = {}
+        if folder_id is not None:
+            payload["folder_id"] = folder_id
+        if item_id is not None:
+            payload["item_id"] = item_id
+        return _viewer_reply(self._client.command(self._pump_name, "getLoadState", payload))
+
+    def set_sort(
+        self,
+        /,
+        *,
+        sort_by: Optional[str] = None,
+        folders_always_by_name: Optional[bool] = None,
+        system_folders_to_top: Optional[bool] = None,
+    ) -> Awaitable[Dict]:
+        """Set sort flags to the requested values. LEAP: setSort."""
+        payload: Dict = {}
+        if sort_by is not None:
+            payload["sort_by"] = sort_by
+        if folders_always_by_name is not None:
+            payload["folders_always_by_name"] = folders_always_by_name
+        if system_folders_to_top is not None:
+            payload["system_folders_to_top"] = system_folders_to_top
+        return _viewer_reply(self._client.command(self._pump_name, "setSort", payload))
+
+    def open_menu(self, menu: Optional[str] = None) -> Awaitable[Dict]:
+        """Open the real context, gear, or Add menu. LEAP: openMenu."""
+        payload: Dict = {}
+        if menu is not None:
+            payload["menu"] = menu
+        return _viewer_reply(self._client.command(self._pump_name, "openMenu", payload))
+
+    def get_context_actions(self, menu_token: str) -> Awaitable[Dict]:
+        """Read the open real menu bound to that token. LEAP: getContextActions."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "getContextActions", {"menu_token": menu_token})
         )
 
-    def set_sort(self, sort_order: int) -> Awaitable[Dict]:
-        """Set the active inventory panel sort order."""
-        return _response_handler(
-            self._client.command(self._pump_name, "setSort", {"sort_order": sort_order})
+    def invoke_context_action(
+        self, menu_token: str, action_id: str, arguments: Optional[Dict] = None
+    ) -> Awaitable[Dict]:
+        """Commit one enabled item on the bound menu. LEAP: invokeContextAction."""
+        payload: Dict = {"menu_token": menu_token, "action_id": action_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "invokeContextAction", payload))
+
+    def close_menu(self, menu_token: Optional[str] = None) -> Awaitable[Dict]:
+        """Close the open menu. LEAP: closeMenu."""
+        payload: Dict = {}
+        if menu_token is not None:
+            payload["menu_token"] = menu_token
+        return _viewer_reply(self._client.command(self._pump_name, "closeMenu", payload))
+
+    def continue_action(
+        self, continuation_id: uuid.UUID, arguments: Optional[Dict] = None
+    ) -> Awaitable[Dict]:
+        """Answer a prompt owned by an inventory command. LEAP: continueAction."""
+        payload: Dict = {"continuation_id": continuation_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "continueAction", payload))
+
+    def rename_object(
+        self, object_id: uuid.UUID, name: str, arguments: Optional[Dict] = None
+    ) -> Awaitable[Dict]:
+        """Rename one inventory object. LEAP: renameObject."""
+        payload: Dict = {"object_id": object_id, "name": name}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "renameObject", payload))
+
+    def create_folder(
+        self,
+        name: str,
+        folder_id: Optional[uuid.UUID] = None,
+        arguments: Optional[Dict] = None,
+    ) -> Awaitable[Dict]:
+        """Create a folder. LEAP: createFolder."""
+        payload: Dict = {"name": name}
+        if folder_id is not None:
+            payload["folder_id"] = folder_id
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "createFolder", payload))
+
+    def delete_selection(self, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
+        """Delete the current selection. LEAP: deleteSelection."""
+        payload: Dict = {}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "deleteSelection", payload))
+
+    def copy_selection(self, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
+        """Commit Copy on the current selection. LEAP: copySelection."""
+        payload: Dict = {}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "copySelection", payload))
+
+    def cut_selection(self, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
+        """Commit Cut on the current selection. LEAP: cutSelection."""
+        payload: Dict = {}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "cutSelection", payload))
+
+    def paste_into(self, folder_id: uuid.UUID, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
+        """Commit Paste into the destination folder. LEAP: pasteInto."""
+        payload: Dict = {"folder_id": folder_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "pasteInto", payload))
+
+    def paste_link_into(self, folder_id: uuid.UUID, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
+        """Commit Paste As Link into the destination folder. LEAP: pasteLinkInto."""
+        payload: Dict = {"folder_id": folder_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "pasteLinkInto", payload))
+
+    def protect_folder(self, folder_id: uuid.UUID, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
+        """Commit Protect on a folder. LEAP: protectFolder."""
+        payload: Dict = {"folder_id": folder_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "protectFolder", payload))
+
+    def unprotect_folder(self, folder_id: uuid.UUID, arguments: Optional[Dict] = None) -> Awaitable[Dict]:
+        """Commit Unprotect on a folder. LEAP: unprotectFolder."""
+        payload: Dict = {"folder_id": folder_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        return _viewer_reply(self._client.command(self._pump_name, "unprotectFolder", payload))
+
+    def get_permissions(self, object_id: uuid.UUID) -> Awaitable[Dict]:
+        """Read modify, copy, and transfer flags. LEAP: getPermissions."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "getPermissions", {"object_id": object_id})
         )
 
-    def set_view_mode(self, view_mode: str) -> Awaitable[Dict]:
-        """Set the active inventory panel view mode."""
-        return _response_handler(
-            self._client.command(self._pump_name, "setViewMode", {"view_mode": view_mode})
-        )
-
-    def get_context_actions(self, object_id: uuid.UUID) -> Awaitable[Dict]:
-        """Return context action availability for an inventory object."""
-        return _response_handler(
-            self._client.command(self._pump_name, "getContextActions", {"object_id": object_id})
-        )
+    def open_panel(self) -> Awaitable[Dict]:
+        """Open the default inventory floater. LEAP: openPanel."""
+        return _viewer_reply(self._client.command(self._pump_name, "openPanel", {}))
 
     def resolve_link(self, object_id: uuid.UUID) -> Awaitable[Dict]:
-        """Resolve an inventory link without changing viewer state."""
-        return _response_handler(
-            self._client.command(self._pump_name, "resolveLink", {"object_id": object_id})
+        """Resolve one inventory link. LEAP: resolveLink."""
+        return _viewer_reply(self._client.command(self._pump_name, "resolveLink", {"object_id": object_id}))
+
+
+class LLPanelLoginAPI(LEAPAPIWrapper):
+    PUMP_NAME = "LLPanelLogin"
+
+    def commit_login(self) -> Awaitable[Dict]:
+        """Commit the live Log In button. LEAP: commitLogin."""
+        return _viewer_reply(self._client.command(self._pump_name, "commitLogin", {}))
+
+
+class LLStartUpAPI(LEAPAPIWrapper):
+    PUMP_NAME = "LLStartUp"
+
+    def post_startup_state(self) -> None:
+        """Refresh StartupState listeners. The shipped command sends no reply."""
+        self._client.void_command(self._pump_name, "postStartupState", {})
+
+    def get_startup_state(self) -> Awaitable[Dict]:
+        """Read the current viewer StartupState. LEAP: getStartupState."""
+        return _viewer_reply(self._client.command(self._pump_name, "getStartupState", {}))
+
+    def wait_ready(self, timeout_seconds: Optional[float] = None) -> Awaitable[Dict]:
+        """Wait until the viewer reports STATE_STARTED. LEAP: waitReady."""
+        payload: Dict = {}
+        if timeout_seconds is not None:
+            payload["timeout_seconds"] = timeout_seconds
+        return _viewer_reply(self._client.command(self._pump_name, "waitReady", payload))
+
+
+class LLNotificationsAPI(LEAPAPIWrapper):
+    PUMP_NAME = "LLNotifications"
+
+    def list_channel_notifications(self, channel: str = "Visible") -> Awaitable[Dict]:
+        """List notifications on one channel. LEAP: listChannelNotifications."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "listChannelNotifications", {"channel": channel})
+        )
+
+    def respond_with_reply(self, notification_id: uuid.UUID, response: Dict) -> Awaitable[Dict]:
+        """Respond to a notification and wait for the viewer reply. LEAP: respondWithReply."""
+        return _viewer_reply(
+            self._client.command(
+                self._pump_name,
+                "respondWithReply",
+                {"uuid": notification_id, "response": response},
+            )
         )
 
 
@@ -941,6 +1193,9 @@ __all__ = [
     "LLTeleportHandlerAPI",
     "LLAppearanceAPI",
     "LLInventoryAPI",
+    "LLPanelLoginAPI",
+    "LLStartUpAPI",
+    "LLNotificationsAPI",
     "LLStatsAPI",
     "LLMediaAPI",
     "LEAPAPIWrapper",

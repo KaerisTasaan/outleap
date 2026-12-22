@@ -252,6 +252,9 @@ class LEAPClient:
             if not fut:
                 logging.warning(f"Received a reply over the reply pump with no reqid or future: {message!r}")
                 return False
+            # A late duplicate reply must not raise InvalidStateError.
+            if fut.done():
+                return True
             # We don't actually care about the reqid, pop it off
             data.pop("reqid")
             # Notify anyone awaiting the response

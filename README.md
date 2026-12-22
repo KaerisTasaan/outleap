@@ -22,6 +22,73 @@ Install Outleap from this fork. Firestorm release `Firestorm_Release_7.2.5.81788
 
 This `fork` branch adds typed inventory LEAP wrappers and the stdio MCP server `firestorm-inventory-mcp`.
 
+## Inventory MCP
+
+`firestorm-inventory-mcp` speaks newline-delimited UTF-8 JSON-RPC on stdio. Each message is one JSON object and one newline. A request `id` must be a string or an integer. Any other `id` type returns Invalid Request with `id` null. A request whose `method` is missing or is not a string returns Invalid Request with `id` null. An unknown tool name returns JSON-RPC error `-32602`. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process.
+
+Start order:
+
+1. Start `firestorm-inventory-mcp`. It listens on TCP `9063`.
+2. Start Firestorm with `--leap outleap-agent`. The stock agent dials `127.0.0.1:9063` once.
+
+If Firestorm starts before MCP listens, that viewer run has no LEAP session.
+
+The MCP process accepts one LEAP welcome. A peer that does not send a valid welcome within 5 seconds is dropped, and the slot stays free. A later Firestorm run can still connect.
+
+Lifetime:
+
+- Close Firestorm while MCP stays up. MCP clears the client slot and keeps listen. The next Firestorm run can connect.
+- Close MCP while Firestorm stays up. The stock agent does not dial again. Start Firestorm again after MCP listens.
+- One Firestorm run and one MCP listen form one LEAP session.
+- If the viewer shows the logged-out alert and a tool returns `LEAP is unavailable`, MCP cannot quit that viewer. Focus that Firestorm window and press Alt+F4. Then start Firestorm. Enter on that alert presses View IM & Chat.
+
+Each MCP tool calls one Outleap wrapper and returns the viewer reply. `tools/list` is the description of that reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership. A late cancel for a finished request does not block a later request with the same id. A cancel whose `requestId` is a boolean is ignored. A read timeout returns `LEAP request timed out`. A write timeout, or a cancel after the write is sent, returns `unknown outcome`. Do not retry that write. Close MCP while Firestorm stays connected, and MCP drops the LEAP session before it exits.
+
+A menu reply includes `actions`. Each action has `enabled`. Read that flag. Invoke an action only when it is enabled. A disabled action returns `rejected` and the same list. The menu opens once. Do not retry that write. Read the menu again for the current `enabled` value. `awaiting_input` includes `continuation_id`. Answer an inventory prompt with `inventory.continue_action`. On that call, an answer that selects no button returns `rejected` and keeps that continuation. Answer a quit prompt with `session.continue_quit`. Omit arguments, or send no button, and the viewer answers Quit. A named quit answer that selects no button returns `rejected` and keeps that continuation. On other inventory writes, an answer that selects no button returns `awaiting_input` and leaves the prompt open.
+
+MCP tools:
+
+- `inventory.open_panel`
+- `inventory.get_ui_state`
+- `inventory.get_root`
+- `inventory.get_items_info`
+- `inventory.get_direct_descendants`
+- `inventory.expand_folder`
+- `inventory.collapse_folder`
+- `inventory.set_filter`
+- `inventory.set_tab`
+- `inventory.get_load_state`
+- `inventory.set_sort`
+- `inventory.select`
+- `inventory.add_to_selection`
+- `inventory.remove_from_selection`
+- `inventory.open_menu`
+- `inventory.get_context_actions`
+- `inventory.invoke_context_action`
+- `inventory.close_menu`
+- `inventory.continue_action`
+- `inventory.rename`
+- `inventory.create_folder`
+- `inventory.delete`
+- `inventory.copy`
+- `inventory.cut`
+- `inventory.paste`
+- `inventory.paste_link`
+- `inventory.protect`
+- `inventory.unprotect`
+- `inventory.get_permissions`
+- `inventory.resolve_link`
+- `session.login`
+- `session.login_state`
+- `session.wait_ready`
+- `session.quit`
+- `session.continue_quit`
+- `session.set_autorespond`
+- `session.set_unavailable`
+- `session.set_autorespond_reply`
+- `notification.list`
+- `notification.respond`
+
 The upstream Outleap notes follow.
 
 [![codecov](https://codecov.io/gh/SaladDais/outleap/branch/master/graph/badge.svg?token=FWRKJNNJSZ)](https://codecov.io/gh/SaladDais/outleap)
