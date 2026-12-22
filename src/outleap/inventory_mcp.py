@@ -341,7 +341,11 @@ TOOLS = {
             " A disabled item returns rejected and leaves the menu open."
             " Show Library returns unsupported."
             + SAME_CALL_PROMPT
-            + " An answer that does not proceed returns completed with reason action cancelled."
+            + " A Delete answer that does not proceed returns completed with reason delete cancelled."
+            " A Cut answer that does not proceed returns completed with reason cut cancelled."
+            " A Rename answer that does not proceed returns completed with reason rename cancelled."
+            " A Paste or Paste As Link answer that does not proceed returns completed with reason paste cancelled."
+            " Any other answer that does not proceed returns completed with reason action cancelled."
             + MENU_WRITE
         ),
         "inputSchema": {
