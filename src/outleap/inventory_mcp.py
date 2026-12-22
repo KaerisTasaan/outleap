@@ -544,12 +544,18 @@ TOOLS = {
             "Commit the live Log In button while the viewer waits for login."
             " Then call session.wait_ready."
             " A viewer that is not waiting for login returns rejected."
+            " After a mid-session logout, that viewer run cannot return to the login panel."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.login_state": {
-        "description": "Read StartupState." + READ_TIMEOUT,
+        "description": (
+            "Read StartupState."
+            " After a mid-session logout, StartupState can stay STATE_STARTED."
+            " Read notification.list for the logged-out alert."
+            + READ_TIMEOUT
+        ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.wait_ready": {
@@ -572,6 +578,8 @@ TOOLS = {
             " ConfirmQuit returns awaiting_input and continuation_id."
             " Answer that prompt with session.continue_quit."
             " If no ConfirmQuit opens, the reply is completed with reason quit requested."
+            " After a logout, ConfirmQuit does not open."
+            " If the tool returns LEAP is unavailable, MCP cannot quit that viewer."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {"type": "object", "properties": {}},

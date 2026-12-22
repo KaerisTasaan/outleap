@@ -40,6 +40,7 @@ Lifetime:
 - Close Firestorm while MCP stays up. MCP clears the client slot and keeps listen. The next Firestorm run can connect.
 - Close MCP while Firestorm stays up. The stock agent does not dial again. Start Firestorm again after MCP listens.
 - One Firestorm run and one MCP listen form one LEAP session.
+- If the viewer shows the logged-out alert and a tool returns `LEAP is unavailable`, MCP cannot quit that viewer. Close that Firestorm run from the desktop. Then start MCP, then start Firestorm.
 
 Each MCP tool calls one Outleap wrapper and returns the viewer reply. `tools/list` is the description of that reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership. A late cancel for a finished request does not block a later request with the same id. A cancel whose `requestId` is a boolean is ignored. A read timeout returns `LEAP request timed out`. A write timeout, or a cancel after the write is sent, returns `unknown outcome`. Do not retry that write. Close MCP while Firestorm stays connected, and MCP drops the LEAP session before it exits.
 
