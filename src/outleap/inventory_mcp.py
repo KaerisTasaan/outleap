@@ -580,6 +580,7 @@ TOOLS = {
             " If no ConfirmQuit opens, the reply is completed with reason quit requested."
             " After a logout, ConfirmQuit does not open."
             " If the tool returns LEAP is unavailable, MCP cannot quit that viewer."
+            " Focus the Firestorm window and press Alt+F4."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {"type": "object", "properties": {}},
