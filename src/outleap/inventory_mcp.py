@@ -336,6 +336,7 @@ TOOLS = {
             " A disabled item returns rejected and leaves the menu open."
             " Show Library returns unsupported."
             + SAME_CALL_PROMPT
+            + " An answer that does not proceed returns completed with reason action cancelled."
             + MENU_WRITE
         ),
         "inputSchema": {
@@ -369,7 +370,8 @@ TOOLS = {
             " A delete answer that does not proceed returns completed with reason delete cancelled."
             " A cut answer that does not proceed returns completed with reason cut cancelled."
             " A rename answer that does not proceed returns completed with reason rename cancelled."
-            " A paste answer that does not proceed returns completed."
+            " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " Any other answer that does not proceed returns completed with reason action cancelled."
             " An accepted delete can return completed, incomplete, or dispatched."
             + WRITE_TIMEOUT
         ),
@@ -457,7 +459,8 @@ TOOLS = {
         "description": (
             "Commit Paste into the destination folder."
             + SAME_CALL_PROMPT
-            + " A paste that may be partial returns completed_partial."
+            + " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " A paste that may be partial returns completed_partial."
             " Inspect the destination after that reply."
             + MENU_WRITE
         ),
@@ -471,7 +474,8 @@ TOOLS = {
         "description": (
             "Commit Paste As Link into the destination folder."
             + SAME_CALL_PROMPT
-            + " A paste that may be partial returns completed_partial."
+            + " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " A paste that may be partial returns completed_partial."
             " Inspect the destination after that reply."
             + MENU_WRITE
         ),
