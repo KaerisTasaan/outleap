@@ -78,6 +78,13 @@ MCP tools:
 - `inventory.unprotect`
 - `inventory.get_permissions`
 - `inventory.resolve_link`
+- `inventory.get_link_replace_state`
+- `inventory.set_link_replace_source`
+- `inventory.set_link_replace_target`
+- `inventory.set_link_replace_delete_only`
+- `inventory.refresh_link_replace`
+- `inventory.start_link_replace`
+- `inventory.stop_link_replace`
 - `session.login`
 - `session.login_state`
 - `session.wait_ready`
@@ -86,6 +93,10 @@ MCP tools:
 - `session.set_autorespond`
 - `session.set_unavailable`
 - `session.set_autorespond_reply`
+- `session.set_unavailable_reply`
+- `session.get_rlv_saved`
+- `session.get_rlv_live`
+- `session.set_rlv_saved`
 - `notification.list`
 - `notification.respond`
 

@@ -572,6 +572,26 @@ class LLAgentAPI(LEAPAPIWrapper):
             self._client.command(self._pump_name, "setAutorespondReply", {"message": message})
         )
 
+    def set_unavailable_reply(self, message: str) -> Awaitable[Dict]:
+        """Set the Unavailable reply text and return the stored text. LEAP: setUnavailableReply."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setUnavailableReply", {"message": message})
+        )
+
+    def get_rlv_saved(self) -> Awaitable[Dict]:
+        """Return the saved RestrainedLove setting. LEAP: getRlvSaved."""
+        return _viewer_reply(self._client.command(self._pump_name, "getRlvSaved", {}))
+
+    def get_rlv_live(self) -> Awaitable[Dict]:
+        """Return the live RLV enable flag. LEAP: getRlvLive."""
+        return _viewer_reply(self._client.command(self._pump_name, "getRlvLive", {}))
+
+    def set_rlv_saved(self, enabled: bool) -> Awaitable[Dict]:
+        """Write the saved RestrainedLove setting and return the saved value. LEAP: setRlvSaved."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setRlvSaved", {"enabled": enabled})
+        )
+
 
 class LLFloaterRegAPI(LEAPAPIWrapper):
     PUMP_NAME = "LLFloaterReg"
@@ -881,11 +901,16 @@ class LLInventoryAPI(LEAPAPIWrapper):
         fut = self._client.command(self._pump_name, "collectDescendantsIf", payload)
         return _response_handler(fut)
 
-    def get_ui_state(self, max_rows: int = MAX_UI_STATE_ROWS) -> Awaitable[Dict]:
+    def get_ui_state(
+        self, max_rows: int = MAX_UI_STATE_ROWS, cursor: Optional[str] = None
+    ) -> Awaitable[Dict]:
         """Return bounded live inventory UI state. LEAP: getUIState."""
         if not 1 <= max_rows <= self.MAX_UI_STATE_ROWS:
             raise ValueError(f"max_rows must be between 1 and {self.MAX_UI_STATE_ROWS}")
-        return _viewer_reply(self._client.command(self._pump_name, "getUIState", {"max_rows": max_rows}))
+        payload: Dict = {"max_rows": max_rows}
+        if cursor is not None:
+            payload["cursor"] = cursor
+        return _viewer_reply(self._client.command(self._pump_name, "getUIState", payload))
 
     def get_root(self) -> Awaitable[Dict]:
         """Return the user Inventory root UUID. LEAP: getRoot."""
@@ -1105,6 +1130,40 @@ class LLInventoryAPI(LEAPAPIWrapper):
     def resolve_link(self, object_id: uuid.UUID) -> Awaitable[Dict]:
         """Resolve one inventory link. LEAP: resolveLink."""
         return _viewer_reply(self._client.command(self._pump_name, "resolveLink", {"object_id": object_id}))
+
+    def get_link_replace_state(self) -> Awaitable[Dict]:
+        """Return live Replace Links floater state. LEAP: getLinkReplaceState."""
+        return _viewer_reply(self._client.command(self._pump_name, "getLinkReplaceState", {}))
+
+    def set_link_replace_source(self, item_id: uuid.UUID) -> Awaitable[Dict]:
+        """Assign one user-inventory item as the Replace Links source. LEAP: setLinkReplaceSource."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setLinkReplaceSource", {"item_id": item_id})
+        )
+
+    def set_link_replace_target(self, item_id: uuid.UUID) -> Awaitable[Dict]:
+        """Assign one user-inventory item as the Replace Links target. LEAP: setLinkReplaceTarget."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setLinkReplaceTarget", {"item_id": item_id})
+        )
+
+    def set_link_replace_delete_only(self, enabled: bool) -> Awaitable[Dict]:
+        """Set the Replace Links delete-only check. LEAP: setLinkReplaceDeleteOnly."""
+        return _viewer_reply(
+            self._client.command(self._pump_name, "setLinkReplaceDeleteOnly", {"enabled": enabled})
+        )
+
+    def refresh_link_replace(self) -> Awaitable[Dict]:
+        """Refresh the Replace Links count. LEAP: refreshLinkReplace."""
+        return _viewer_reply(self._client.command(self._pump_name, "refreshLinkReplace", {}))
+
+    def start_link_replace(self) -> Awaitable[Dict]:
+        """Commit Start on the Replace Links floater. LEAP: startLinkReplace."""
+        return _viewer_reply(self._client.command(self._pump_name, "startLinkReplace", {}))
+
+    def stop_link_replace(self) -> Awaitable[Dict]:
+        """Commit Stop on the Replace Links floater. LEAP: stopLinkReplace."""
+        return _viewer_reply(self._client.command(self._pump_name, "stopLinkReplace", {}))
 
 
 class LLPanelLoginAPI(LEAPAPIWrapper):

@@ -54,6 +54,14 @@ WRITE_TOOLS = {
     "session.set_autorespond",
     "session.set_unavailable",
     "session.set_autorespond_reply",
+    "session.set_unavailable_reply",
+    "session.set_rlv_saved",
+    "inventory.set_link_replace_source",
+    "inventory.set_link_replace_target",
+    "inventory.set_link_replace_delete_only",
+    "inventory.refresh_link_replace",
+    "inventory.start_link_replace",
+    "inventory.stop_link_replace",
     "notification.respond",
 }
 
@@ -121,12 +129,17 @@ TOOLS = {
         "description": (
             "Return bounded live inventory UI state."
             " max_rows defaults to 100 and must be 1 through 100."
+            " cursor resumes a prior page of the same live row view."
+            " A stale cursor returns stale."
             " The reply can be incomplete. Read get_load_state, then read again."
             + READ_TIMEOUT
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"max_rows": {"type": "integer", "minimum": 1, "maximum": 100}},
+            "properties": {
+                "max_rows": {"type": "integer", "minimum": 1, "maximum": 100},
+                "cursor": {"type": "string"},
+            },
         },
     },
     "inventory.get_root": {
@@ -539,6 +552,79 @@ TOOLS = {
             "properties": {"object_id": {"type": "string"}},
         },
     },
+    "inventory.get_link_replace_state": {
+        "description": (
+            "Return live Replace Links floater state."
+            " A missing or ambiguous floater returns rejected."
+            + READ_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "inventory.set_link_replace_source": {
+        "description": (
+            "Assign one user-inventory item as the Replace Links source."
+            " The call drives the live drop target."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["item_id"],
+            "properties": {"item_id": {"type": "string"}},
+        },
+    },
+    "inventory.set_link_replace_target": {
+        "description": (
+            "Assign one user-inventory item as the Replace Links target."
+            " The call drives the live drop target."
+            " Delete-only mode refuses a target assignment."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["item_id"],
+            "properties": {"item_id": {"type": "string"}},
+        },
+    },
+    "inventory.set_link_replace_delete_only": {
+        "description": (
+            "Set the Replace Links delete-only check. enabled is required."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"type": "boolean"}},
+        },
+    },
+    "inventory.refresh_link_replace": {
+        "description": (
+            "Refresh the Replace Links count on the live floater."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "inventory.start_link_replace": {
+        "description": (
+            "Commit Start on the Replace Links floater."
+            " A live ConfirmReplaceLink returns awaiting_input."
+            " Otherwise the reply is dispatched with floater state."
+            " Answer an owned prompt with inventory.continue_action."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "inventory.stop_link_replace": {
+        "description": (
+            "Commit Stop on the Replace Links floater."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
     "session.login": {
         "description": (
             "Commit the live Log In button while the viewer waits for login."
@@ -645,6 +731,45 @@ TOOLS = {
             "type": "object",
             "required": ["message"],
             "properties": {"message": {"type": "string"}},
+        },
+    },
+    "session.set_unavailable_reply": {
+        "description": (
+            "Set the Unavailable reply text. message is required."
+            " Return the stored text."
+            " A viewer that is not ready returns rejected."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["message"],
+            "properties": {"message": {"type": "string"}},
+        },
+    },
+    "session.get_rlv_saved": {
+        "description": "Return the saved RestrainedLove setting." + READ_TIMEOUT,
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "session.get_rlv_live": {
+        "description": (
+            "Return the live RLV enable flag."
+            " Read session.login_state or session.wait_ready to tell whether startup applied the setting."
+            + READ_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "session.set_rlv_saved": {
+        "description": (
+            "Write the saved RestrainedLove setting. enabled is required."
+            " Return the saved value."
+            " This call does not restart the viewer and does not change live RLV state."
+            " A viewer that is not ready returns rejected."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"type": "boolean"}},
         },
     },
     "notification.list": {
@@ -1059,6 +1184,8 @@ class InventoryMCPServer:
                     "panel changed",
                     "folder changed",
                     "clipboard changed",
+                    "floater changed",
+                    "inputs changed",
                     "answer is empty",
                     "answer does not select a prompt button",
                     "option is out of range",
@@ -1112,7 +1239,9 @@ class InventoryMCPServer:
             self._refuse_owned_prompt(args["uuid"])
         calls: Dict[str, Callable[[], Awaitable[Dict[str, Any]]]] = {
             "inventory.open_panel": lambda: self._inventory.open_panel(),
-            "inventory.get_ui_state": lambda: self._inventory.get_ui_state(args.get("max_rows", 100)),
+            "inventory.get_ui_state": lambda: self._inventory.get_ui_state(
+                args.get("max_rows", 100), args.get("cursor")
+            ),
             "inventory.get_root": lambda: self._inventory.get_root(),
             "inventory.get_items_info": lambda: self._inventory.get_user_items_info(
                 _uuid_list(args["item_ids"])
@@ -1175,6 +1304,19 @@ class InventoryMCPServer:
             ),
             "inventory.get_permissions": lambda: self._inventory.get_permissions(_uuid(args["object_id"])),
             "inventory.resolve_link": lambda: self._inventory.resolve_link(_uuid(args["object_id"])),
+            "inventory.get_link_replace_state": lambda: self._inventory.get_link_replace_state(),
+            "inventory.set_link_replace_source": lambda: self._inventory.set_link_replace_source(
+                _uuid(args["item_id"])
+            ),
+            "inventory.set_link_replace_target": lambda: self._inventory.set_link_replace_target(
+                _uuid(args["item_id"])
+            ),
+            "inventory.set_link_replace_delete_only": lambda: self._inventory.set_link_replace_delete_only(
+                args.get("enabled")
+            ),
+            "inventory.refresh_link_replace": lambda: self._inventory.refresh_link_replace(),
+            "inventory.start_link_replace": lambda: self._inventory.start_link_replace(),
+            "inventory.stop_link_replace": lambda: self._inventory.stop_link_replace(),
             "session.login": lambda: self._login.commit_login(),
             "session.login_state": lambda: self._startup.get_startup_state(),
             "session.wait_ready": lambda: self._wait_ready(args.get("timeout_seconds", 120)),
@@ -1187,6 +1329,12 @@ class InventoryMCPServer:
             "session.set_autorespond_reply": lambda: self._agent.set_autorespond_reply(
                 args.get("message")
             ),
+            "session.set_unavailable_reply": lambda: self._agent.set_unavailable_reply(
+                args.get("message")
+            ),
+            "session.get_rlv_saved": lambda: self._agent.get_rlv_saved(),
+            "session.get_rlv_live": lambda: self._agent.get_rlv_live(),
+            "session.set_rlv_saved": lambda: self._agent.set_rlv_saved(args.get("enabled")),
             "notification.list": lambda: self._notifications.list_channel_notifications(
                 args.get("channel", "Visible")
             ),
