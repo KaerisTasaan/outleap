@@ -84,6 +84,7 @@ PROMPT_ARGUMENTS = {
                 "True selects the default button, or the first button."
                 " False selects the last button."
                 " On ConfirmQuit, true is Quit and false is Do not Quit."
+                " On a prompt with no form button, true selects Close."
             ),
         },
         "option": {"type": "integer", "description": "Button index on the prompt form."},
@@ -120,7 +121,7 @@ TOOLS = {
         "description": (
             "Open the default inventory floater. Leave single-folder view if that view is on."
             " The reply result is completed, incomplete, or rejected."
-            " A wait that expires returns rejected."
+            " A panel that is not ready returns rejected with reason not ready."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {"type": "object", "properties": {}},
@@ -277,8 +278,8 @@ TOOLS = {
     "inventory.select": {
         "description": (
             "Replace the selection. Open ancestor folders, then select each row."
-            " Wait until each row is visible. Return the selection the viewer kept."
-            " A wait that expires returns rejected."
+            " Return the selection the viewer kept."
+            " A row that is not ready returns rejected with reason not ready."
             + OPEN_PROMPT
             + USER_ID
             + WRITE_TIMEOUT
@@ -293,7 +294,7 @@ TOOLS = {
         "description": (
             "Add rows to the selection. Open ancestor folders, then select each row."
             " A row that is already selected stays selected. Return the selection the viewer kept."
-            " A wait that expires returns rejected."
+            " A row that is not ready returns rejected with reason not ready."
             + OPEN_PROMPT
             + USER_ID
             + WRITE_TIMEOUT
@@ -323,7 +324,7 @@ TOOLS = {
         "description": (
             "Open the context, gear, or Add menu. menu defaults to context."
             " Any other menu value opens the context menu."
-            " A context row that is not yet in view is waited for. The menu opens once."
+            " A context row that is not ready returns rejected with reason not ready. The menu opens once."
             " The reply includes menu_token and actions. Each action has enabled."
             " Read enabled. Keep menu_token for get_context_actions, invoke_context_action, and close_menu."
             + OPEN_PROMPT
@@ -394,7 +395,7 @@ TOOLS = {
             " A rename answer that does not proceed returns completed with reason rename cancelled."
             " A paste answer that does not proceed returns completed with reason paste cancelled."
             " Any other answer that does not proceed returns completed with reason action cancelled."
-            " An accepted delete can return completed, incomplete, or dispatched."
+            " An accepted delete can return completed, dispatched, or awaiting_input for a follow-on prompt."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {
@@ -445,7 +446,7 @@ TOOLS = {
     "inventory.delete": {
         "description": (
             "Delete the current selection through the Delete menu item."
-            " Wait until the row is ready, then commit Delete once."
+            " A row that is not ready returns rejected with reason not ready. Commit Delete once when the row is ready."
             " A disabled Delete returns rejected with reason Delete is disabled and the actions list."
             + SAME_CALL_PROMPT
             + " A delete answer that does not proceed returns completed with reason delete cancelled."
@@ -611,7 +612,8 @@ TOOLS = {
         "description": (
             "Commit Start on the Replace Links floater."
             " A live ConfirmReplaceLink returns awaiting_input."
-            " Otherwise the reply is dispatched with floater state."
+            " A Start that runs with no prompt returns dispatched with floater state."
+            " A missing floater, a busy run, a disabled Start, or an open inventory prompt returns rejected."
             " Answer an owned prompt with inventory.continue_action."
             + WRITE_TIMEOUT
         ),
