@@ -54,6 +54,14 @@ WRITE_TOOLS = {
     "session.set_autorespond",
     "session.set_unavailable",
     "session.set_autorespond_reply",
+    "session.set_unavailable_reply",
+    "session.set_rlv_saved",
+    "inventory.set_link_replace_source",
+    "inventory.set_link_replace_target",
+    "inventory.set_link_replace_delete_only",
+    "inventory.refresh_link_replace",
+    "inventory.start_link_replace",
+    "inventory.stop_link_replace",
     "notification.respond",
 }
 
@@ -76,6 +84,7 @@ PROMPT_ARGUMENTS = {
                 "True selects the default button, or the first button."
                 " False selects the last button."
                 " On ConfirmQuit, true is Quit and false is Do not Quit."
+                " On a prompt with no form button, true selects Close."
             ),
         },
         "option": {"type": "integer", "description": "Button index on the prompt form."},
@@ -97,7 +106,9 @@ MENU_WRITE = (
     " awaiting_input includes continuation_id and the prompt form."
     " Answer that prompt with inventory.continue_action."
     " A disabled menu item returns rejected and the actions list. Read enabled on that list."
-    " Do not retry the write. Read the menu again for the current enabled value."
+    " A rejected reply with reason not ready did not commit the write. The caller may send the command again after the row is ready."
+    " A disabled menu item did not commit the write. Read the menu again. Send the command again only when that item is enabled."
+    " Do not retry a write whose outcome is unknown."
     + OPEN_PROMPT
     + USER_ID
     + WRITE_TIMEOUT
@@ -112,7 +123,7 @@ TOOLS = {
         "description": (
             "Open the default inventory floater. Leave single-folder view if that view is on."
             " The reply result is completed, incomplete, or rejected."
-            " A wait that expires returns rejected."
+            " A panel that is not ready returns rejected with reason not ready."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {"type": "object", "properties": {}},
@@ -121,12 +132,18 @@ TOOLS = {
         "description": (
             "Return bounded live inventory UI state."
             " max_rows defaults to 100 and must be 1 through 100."
+            " cursor resumes a prior page of the same live row view."
+            " A cursor suffix that is not a complete non-negative integer returns rejected with reason cursor is invalid."
+            " A stale cursor returns stale."
             " The reply can be incomplete. Read get_load_state, then read again."
             + READ_TIMEOUT
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"max_rows": {"type": "integer", "minimum": 1, "maximum": 100}},
+            "properties": {
+                "max_rows": {"type": "integer", "minimum": 1, "maximum": 100},
+                "cursor": {"type": "string"},
+            },
         },
     },
     "inventory.get_root": {
@@ -151,6 +168,7 @@ TOOLS = {
             "Return one page of direct children of one user-Inventory folder."
             " limit defaults to 100 and is clamped to 1 through 100."
             " A truncated page returns cursor. Pass that cursor back for the next page."
+            " A cursor that is not a complete non-negative integer returns rejected with reason cursor is invalid."
             " The reply can be incomplete while the folder is still loading."
             + USER_ID
             + READ_TIMEOUT
@@ -264,8 +282,8 @@ TOOLS = {
     "inventory.select": {
         "description": (
             "Replace the selection. Open ancestor folders, then select each row."
-            " Wait until each row is visible. Return the selection the viewer kept."
-            " A wait that expires returns rejected."
+            " Return the selection the viewer kept."
+            " A row that is not ready returns rejected with reason not ready."
             + OPEN_PROMPT
             + USER_ID
             + WRITE_TIMEOUT
@@ -280,7 +298,7 @@ TOOLS = {
         "description": (
             "Add rows to the selection. Open ancestor folders, then select each row."
             " A row that is already selected stays selected. Return the selection the viewer kept."
-            " A wait that expires returns rejected."
+            " A row that is not ready returns rejected with reason not ready."
             + OPEN_PROMPT
             + USER_ID
             + WRITE_TIMEOUT
@@ -310,7 +328,7 @@ TOOLS = {
         "description": (
             "Open the context, gear, or Add menu. menu defaults to context."
             " Any other menu value opens the context menu."
-            " A context row that is not yet in view is waited for. The menu opens once."
+            " A context row that is not ready returns rejected with reason not ready. The menu opens once."
             " The reply includes menu_token and actions. Each action has enabled."
             " Read enabled. Keep menu_token for get_context_actions, invoke_context_action, and close_menu."
             + OPEN_PROMPT
@@ -345,6 +363,7 @@ TOOLS = {
             " A Cut answer that does not proceed returns completed with reason cut cancelled."
             " A Rename answer that does not proceed returns completed with reason rename cancelled."
             " A Paste or Paste As Link answer that does not proceed returns completed with reason paste cancelled."
+            " Close of a paste prompt with no form button does not proceed."
             " Any other answer that does not proceed returns completed with reason action cancelled."
             + MENU_WRITE
         ),
@@ -380,8 +399,9 @@ TOOLS = {
             " A cut answer that does not proceed returns completed with reason cut cancelled."
             " A rename answer that does not proceed returns completed with reason rename cancelled."
             " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " Close of a paste prompt with no form button does not proceed."
             " Any other answer that does not proceed returns completed with reason action cancelled."
-            " An accepted delete can return completed, incomplete, or dispatched."
+            " An accepted delete can return completed, dispatched, or awaiting_input for a follow-on prompt."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {
@@ -417,7 +437,15 @@ TOOLS = {
             " Omit folder_id to create in the user Inventory root."
             " The name must be non-empty printable ASCII and must not contain a pipe."
             " The command does not read a prompt answer."
-            " If the new folder is not yet renamed, the reply can be dispatched with next_step rename."
+            " If the new folder is not yet visible or not yet renamed, the reply is dispatched"
+            " with destination folder_id and next_step rename."
+            " The reply includes created_id when that folder is already in inventory."
+            " Call inventory.rename on created_id when the reply includes it."
+            " When created_id is absent, poll the destination children and inventory.get_ui_state."
+            " Rename the rename_editor target_id when that editor is open and that UUID was not present before the create."
+            " Otherwise rename only when exactly one new folder UUID is present."
+            " If more than one new folder UUID is present, do not rename."
+            " Do not infer that UUID from the default name or the current selection."
             + MENU_WRITE
         ),
         "inputSchema": {
@@ -432,7 +460,7 @@ TOOLS = {
     "inventory.delete": {
         "description": (
             "Delete the current selection through the Delete menu item."
-            " Wait until the row is ready, then commit Delete once."
+            " A row that is not ready returns rejected with reason not ready. Commit Delete once when the row is ready."
             " A disabled Delete returns rejected with reason Delete is disabled and the actions list."
             + SAME_CALL_PROMPT
             + " A delete answer that does not proceed returns completed with reason delete cancelled."
@@ -469,6 +497,7 @@ TOOLS = {
             "Commit Paste into the destination folder."
             + SAME_CALL_PROMPT
             + " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " Close of a paste prompt with no form button does not proceed."
             " A paste that may be partial returns completed_partial."
             " Inspect the destination after that reply."
             + MENU_WRITE
@@ -484,6 +513,7 @@ TOOLS = {
             "Commit Paste As Link into the destination folder."
             + SAME_CALL_PROMPT
             + " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " Close of a paste prompt with no form button does not proceed."
             " A paste that may be partial returns completed_partial."
             " Inspect the destination after that reply."
             + MENU_WRITE
@@ -538,6 +568,80 @@ TOOLS = {
             "required": ["object_id"],
             "properties": {"object_id": {"type": "string"}},
         },
+    },
+    "inventory.get_link_replace_state": {
+        "description": (
+            "Return live Replace Links floater state."
+            " A missing or ambiguous floater returns rejected."
+            + READ_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "inventory.set_link_replace_source": {
+        "description": (
+            "Assign one user-inventory item as the Replace Links source."
+            " The call drives the live drop target."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["item_id"],
+            "properties": {"item_id": {"type": "string"}},
+        },
+    },
+    "inventory.set_link_replace_target": {
+        "description": (
+            "Assign one user-inventory item as the Replace Links target."
+            " The call drives the live drop target."
+            " Delete-only mode refuses a target assignment."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["item_id"],
+            "properties": {"item_id": {"type": "string"}},
+        },
+    },
+    "inventory.set_link_replace_delete_only": {
+        "description": (
+            "Set the Replace Links delete-only check. enabled is required."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"type": "boolean"}},
+        },
+    },
+    "inventory.refresh_link_replace": {
+        "description": (
+            "Refresh the Replace Links count on the live floater."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "inventory.start_link_replace": {
+        "description": (
+            "Commit Start on the Replace Links floater."
+            " A live ConfirmReplaceLink returns awaiting_input."
+            " A Start that runs with no prompt returns dispatched with floater state."
+            " A missing floater, a busy run, a disabled Start, or an open inventory prompt returns rejected."
+            " Answer an owned prompt with inventory.continue_action."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "inventory.stop_link_replace": {
+        "description": (
+            "Commit Stop on the Replace Links floater."
+            " Return current floater state."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
     },
     "session.login": {
         "description": (
@@ -645,6 +749,45 @@ TOOLS = {
             "type": "object",
             "required": ["message"],
             "properties": {"message": {"type": "string"}},
+        },
+    },
+    "session.set_unavailable_reply": {
+        "description": (
+            "Set the Unavailable reply text. message is required."
+            " Return the stored text."
+            " A viewer that is not ready returns rejected."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["message"],
+            "properties": {"message": {"type": "string"}},
+        },
+    },
+    "session.get_rlv_saved": {
+        "description": "Return the saved RestrainedLove setting." + READ_TIMEOUT,
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "session.get_rlv_live": {
+        "description": (
+            "Return the live RLV enable flag."
+            " Read session.login_state or session.wait_ready to tell whether startup applied the setting."
+            + READ_TIMEOUT
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    "session.set_rlv_saved": {
+        "description": (
+            "Write the saved RestrainedLove setting. enabled is required."
+            " Return the saved value."
+            " This call does not restart the viewer and does not change live RLV state."
+            " A viewer that is not ready returns rejected."
+            + WRITE_TIMEOUT
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"type": "boolean"}},
         },
     },
     "notification.list": {
@@ -1059,6 +1202,8 @@ class InventoryMCPServer:
                     "panel changed",
                     "folder changed",
                     "clipboard changed",
+                    "floater changed",
+                    "inputs changed",
                     "answer is empty",
                     "answer does not select a prompt button",
                     "option is out of range",
@@ -1112,7 +1257,9 @@ class InventoryMCPServer:
             self._refuse_owned_prompt(args["uuid"])
         calls: Dict[str, Callable[[], Awaitable[Dict[str, Any]]]] = {
             "inventory.open_panel": lambda: self._inventory.open_panel(),
-            "inventory.get_ui_state": lambda: self._inventory.get_ui_state(args.get("max_rows", 100)),
+            "inventory.get_ui_state": lambda: self._inventory.get_ui_state(
+                args.get("max_rows", 100), args.get("cursor")
+            ),
             "inventory.get_root": lambda: self._inventory.get_root(),
             "inventory.get_items_info": lambda: self._inventory.get_user_items_info(
                 _uuid_list(args["item_ids"])
@@ -1175,6 +1322,19 @@ class InventoryMCPServer:
             ),
             "inventory.get_permissions": lambda: self._inventory.get_permissions(_uuid(args["object_id"])),
             "inventory.resolve_link": lambda: self._inventory.resolve_link(_uuid(args["object_id"])),
+            "inventory.get_link_replace_state": lambda: self._inventory.get_link_replace_state(),
+            "inventory.set_link_replace_source": lambda: self._inventory.set_link_replace_source(
+                _uuid(args["item_id"])
+            ),
+            "inventory.set_link_replace_target": lambda: self._inventory.set_link_replace_target(
+                _uuid(args["item_id"])
+            ),
+            "inventory.set_link_replace_delete_only": lambda: self._inventory.set_link_replace_delete_only(
+                args.get("enabled")
+            ),
+            "inventory.refresh_link_replace": lambda: self._inventory.refresh_link_replace(),
+            "inventory.start_link_replace": lambda: self._inventory.start_link_replace(),
+            "inventory.stop_link_replace": lambda: self._inventory.stop_link_replace(),
             "session.login": lambda: self._login.commit_login(),
             "session.login_state": lambda: self._startup.get_startup_state(),
             "session.wait_ready": lambda: self._wait_ready(args.get("timeout_seconds", 120)),
@@ -1187,6 +1347,12 @@ class InventoryMCPServer:
             "session.set_autorespond_reply": lambda: self._agent.set_autorespond_reply(
                 args.get("message")
             ),
+            "session.set_unavailable_reply": lambda: self._agent.set_unavailable_reply(
+                args.get("message")
+            ),
+            "session.get_rlv_saved": lambda: self._agent.get_rlv_saved(),
+            "session.get_rlv_live": lambda: self._agent.get_rlv_live(),
+            "session.set_rlv_saved": lambda: self._agent.set_rlv_saved(args.get("enabled")),
             "notification.list": lambda: self._notifications.list_channel_notifications(
                 args.get("channel", "Visible")
             ),

@@ -129,7 +129,7 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("firestorm-inventory", initialize["result"]["serverInfo"]["name"])
         names = [tool["name"] for tool in tools["result"]["tools"]]
         self.assertEqual(list(TOOLS), names)
-        self.assertEqual(40, len(names))
+        self.assertEqual(51, len(names))
         self.assertNotIn("session.apply_defaults", names)
         self.assertNotIn("inventory.select_object", names)
         self.assertNotIn("inventory.enter_single_folder", names)
@@ -152,6 +152,17 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
             "session.set_autorespond",
             "session.set_unavailable",
             "session.set_autorespond_reply",
+            "session.set_unavailable_reply",
+            "session.get_rlv_saved",
+            "session.get_rlv_live",
+            "session.set_rlv_saved",
+            "inventory.get_link_replace_state",
+            "inventory.set_link_replace_source",
+            "inventory.set_link_replace_target",
+            "inventory.set_link_replace_delete_only",
+            "inventory.refresh_link_replace",
+            "inventory.start_link_replace",
+            "inventory.stop_link_replace",
         ):
             self.assertIn(required, names)
 

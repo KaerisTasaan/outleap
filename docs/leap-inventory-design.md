@@ -54,7 +54,7 @@ The current Firestorm ops branch fails the constraint. It rewrites list Delete c
 | Layer | Owns | Leaves alone |
 | --- | --- | --- |
 | Firestorm viewer | Panel, menus, confirms, inventory mutation | LEAP, MCP |
-| Firestorm LEAP listeners | New pumps, replies, waits, continuations | Viewer policy |
+| Firestorm LEAP listeners | New pumps, replies, one observation, continuations | Viewer policy |
 | LEAP protocol | `length:payload` frames, `pump` and `data` | Inventory policy |
 | Outleap | Frame read and write, `reqid`, typed wrappers | MCP tool names, viewer rules |
 | `outleap-agent` | Handshake edit, then byte copy between viewer stdio and TCP 9063 | MCP, redial |
@@ -149,7 +149,7 @@ MCP returns the viewer result and the inspect message. Use `completed_partial` o
 
 A paste reply holds the destination UUID, the source UUIDs, the clipboard mode, any observed matches, and a load or truncated flag.
 
-The viewer owns waits. A wait has a deadline. The MCP deadline is longer than the viewer deadline, so MCP can return the viewer result.
+The viewer observes the live UI once and returns. A row or panel that is not ready returns `rejected` with reason `not ready`. The caller retries that command. `session.wait_ready` remains the named startup wait.
 
 ## Scope
 
@@ -208,17 +208,17 @@ LEAP calls these existing paths and uses their rules.
 | Sort | Open the real gear menu, open `sorting_menu` if needed, and commit the matching sort item. `sort_by_name` and `sort_by_recent` sit in that submenu. Read current flags first. Call a flag item only when the value must change, because those two flag items toggle. Reopen the real submenu after a leaf commit. |
 | Default list tree | Public `onViewModeClick` only when `isSingleFolderMode` is true. |
 | Expand | `LLFolderViewFolder::setOpen` |
-| List selection | Public folder view selection methods. Wait until the intended row is selected. `LLInventoryPanel::setSelectionByID` can defer. Clear a pending selection request on failure. |
+| List selection | Public folder view selection methods. If the intended row is not selected, return `not ready`. `LLInventoryPanel::setSelectionByID` can defer. Clear a pending selection request on failure. |
 | List actions | Open the real list menu, then commit the live item. That item already calls `LLInventoryPanel::doToSelected`. |
-| Open list menu | Select the row, wait for layout, scroll the row into view, then call public `LLFolderView::handleRightMouseDown` at a point in that row title rect. The viewer computes the point. Recheck selection after the handler. |
+| Open list menu | Select the row. If layout is not ready, return `not ready`. Scroll the row into view. If the row title is not in the viewport, return `not ready`. Then call public `LLFolderView::handleRightMouseDown` at a point in that row title rect. The viewer computes the point. Recheck selection after the handler. |
 | Open gear or Add menu | Gear: public `LLMenuButton::handleKeyHere(KEY_RETURN)`. Add: commit `add_btn`, which opens `menu_inventory_add.xml`. |
 | Read open menu | Walk the live menu chain from the opened menu. Follow both `LLMenuItemBranchGL` and `LLContextMenuBranch`. Gear submenus Tabs & Views and Sorting are `LLContextMenuBranch`. `getVisibleMenu` returns the first visible menu child and does not name the owner. |
 | Commit menu item | Recheck the menu token, then live visibility and enabled state. Then call `LLMenuItemGL::onCommit`. A branch item opens its submenu. If the named item sits in a closed submenu, open that parent branch, then commit the item. Return the live label and the item ID. |
-| Delete | Commit the real Delete item. Confirm stays on the shipped callback, which calls `removeSelectedItems`. A folder can keep Delete disabled until the viewer check finishes. Open the menu, read Delete, and if it is disabled, close and open the menu once more. If it stays disabled, reject and return the menu actions. |
+| Delete | Commit the real Delete item. Confirm stays on the shipped callback, which calls `removeSelectedItems`. A folder can keep Delete disabled until the viewer check finishes. Open the menu once. If Delete is disabled, return `rejected` with reason `Delete is disabled` and the menu actions. The caller retries. |
 | Move | The caller commits Cut on the source, checks the clipboard, then Paste on the destination. Paste already runs marketplace, outfit, stock, and RLVa checks. A link moves by Cut and Paste of the link UUID. |
 | Create folder | Add-menu New Folder selects Inventory and creates at the user root. A folder context menu creates under that folder. Add-menu New Folder is disabled on Recent. The viewer creates the default name and opens the list renamer when that is the user path. |
 | Rename | Commit Rename. Bind the live `ren` editor to its UUID. Validate the name. Fill the editor. Call public `finishRenamingItem`. |
-| Copy and Cut | Commit the real Copy or Cut item. Check that the clipboard holds the intended UUIDs and mode. A folder can keep Cut disabled until the same viewer check as Delete finishes. Use the same one reopen. A move uses Cut and follows that check. |
+| Copy and Cut | Commit the real Copy or Cut item. Check that the clipboard holds the intended UUIDs and mode. A folder can keep Cut disabled until the same viewer check as Delete finishes. Open the menu once. If Cut is disabled, return `rejected` with reason `Cut is disabled` and the menu actions. The caller retries. A move uses Cut and follows that check. |
 | Paste | Select the destination folder, open its real menu, commit Paste. |
 | Paste As Link | Select the destination folder, open its real menu, commit Paste As Link. The live menu already applies the viewer checks. |
 | Create link | The caller commits Copy on the source, checks the clipboard, then Paste As Link on the destination. |
@@ -237,8 +237,8 @@ LEAP calls these existing paths and uses their rules.
 LEAP drives the same controls a user clicks.
 
 1. Select the target by UUID.
-2. Wait until that row is selected and laid out.
-3. Scroll that row into view. `scrollToShowSelection` only sets a flag. Wait until the row title is in the viewport.
+2. If that row is not selected and laid out, return `not ready`.
+3. Scroll that row into view. `scrollToShowSelection` only sets a flag. If the row title is not in the viewport, return `not ready`.
 4. Open the real menu through the existing handler.
 5. Recheck selection. If it changed, return `stale`.
 6. Bind a menu token to the floater, active tab, ordered selection, and open menu chain.
@@ -270,7 +270,7 @@ Native Delete and marketplace paste confirms still read live state when a person
 
 Named create fills the renamer only when the editor UUID matches the new folder from the native create path. Do not infer that UUID from the default name or the current selection.
 
-If create succeeds and rename cannot be verified, the reply holds the created UUID, the observed name, and the next step.
+The command observes once. If the new folder is not yet visible, the reply is `dispatched` with the destination `folder_id` and `next_step` `rename`. The reply includes `created_id` when that folder is already in inventory. Call `inventory.rename` on `created_id` when the reply includes it. When `created_id` is absent, the caller polls the destination children and `inventory.get_ui_state`. Rename the `rename_editor` `target_id` when that editor is open and that UUID was not present before the create. Otherwise rename only when exactly one new folder UUID is present. If more than one new folder UUID is present, do not rename. Do not infer that UUID from the default name or the current selection. If create succeeds and rename cannot be verified, the reply holds the created UUID, the observed name, and the next step. The caller then calls `inventory.rename` on that UUID.
 
 Rename validates the name against the native editor rules before write. `setText` can truncate. LEAP checks length and allowed characters first.
 

@@ -44,7 +44,7 @@ Lifetime:
 
 Each MCP tool calls one Outleap wrapper and returns the viewer reply. `tools/list` is the description of that reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership. A late cancel for a finished request does not block a later request with the same id. A cancel whose `requestId` is a boolean is ignored. A read timeout returns `LEAP request timed out`. A write timeout, or a cancel after the write is sent, returns `unknown outcome`. Do not retry that write. Close MCP while Firestorm stays connected, and MCP drops the LEAP session before it exits.
 
-A menu reply includes `actions`. Each action has `enabled`. Read that flag. Invoke an action only when it is enabled. A disabled action returns `rejected` and the same list. The menu opens once. Do not retry that write. Read the menu again for the current `enabled` value. `awaiting_input` includes `continuation_id`. Answer an inventory prompt with `inventory.continue_action`. On that call, an answer that selects no button returns `rejected` and keeps that continuation. Answer a quit prompt with `session.continue_quit`. Omit arguments, or send no button, and the viewer answers Quit. A named quit answer that selects no button returns `rejected` and keeps that continuation. On other inventory writes, an answer that selects no button returns `awaiting_input` and leaves the prompt open.
+A menu reply includes `actions`. Each action has `enabled`. Read that flag. Invoke an action only when it is enabled. A disabled action returns `rejected` and the same list. The menu opens once. That rejected reply did not commit the write. Read the menu again. Send the command again only when the item is enabled. A `not ready` rejection also did not commit the write. The caller may send that command again after the row is ready. Do not retry a write whose outcome is unknown. `awaiting_input` includes `continuation_id`. Answer an inventory prompt with `inventory.continue_action`. On that call, an answer that selects no button returns `rejected` and keeps that continuation. Answer a quit prompt with `session.continue_quit`. Omit arguments, or send no button, and the viewer answers Quit. A named quit answer that selects no button returns `rejected` and keeps that continuation. On other inventory writes, an answer that selects no button returns `awaiting_input` and leaves the prompt open.
 
 MCP tools:
 
@@ -78,6 +78,13 @@ MCP tools:
 - `inventory.unprotect`
 - `inventory.get_permissions`
 - `inventory.resolve_link`
+- `inventory.get_link_replace_state`
+- `inventory.set_link_replace_source`
+- `inventory.set_link_replace_target`
+- `inventory.set_link_replace_delete_only`
+- `inventory.refresh_link_replace`
+- `inventory.start_link_replace`
+- `inventory.stop_link_replace`
 - `session.login`
 - `session.login_state`
 - `session.wait_ready`
@@ -86,6 +93,10 @@ MCP tools:
 - `session.set_autorespond`
 - `session.set_unavailable`
 - `session.set_autorespond_reply`
+- `session.set_unavailable_reply`
+- `session.get_rlv_saved`
+- `session.get_rlv_live`
+- `session.set_rlv_saved`
 - `notification.list`
 - `notification.respond`
 
