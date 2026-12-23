@@ -270,7 +270,7 @@ Native Delete and marketplace paste confirms still read live state when a person
 
 Named create fills the renamer only when the editor UUID matches the new folder from the native create path. Do not infer that UUID from the default name or the current selection.
 
-The command observes once. If the new folder is not yet visible, the reply is `dispatched` with the destination `folder_id` and `next_step` `rename`. If create succeeds and rename cannot be verified, the reply holds the created UUID, the observed name, and the next step. The caller polls, then calls `inventory.rename`.
+The command observes once. If the new folder is not yet visible, the reply is `dispatched` with the destination `folder_id` and `next_step` `rename`. The reply includes `created_id` when that folder is already in inventory. When `created_id` is absent, the caller polls the destination children and takes the child UUID that was not present before the create. Do not infer that UUID from the default name or the current selection. If create succeeds and rename cannot be verified, the reply holds the created UUID, the observed name, and the next step. The caller then calls `inventory.rename` on that UUID.
 
 Rename validates the name against the native editor rules before write. `setText` can truncate. LEAP checks length and allowed characters first.
 

@@ -106,7 +106,9 @@ MENU_WRITE = (
     " awaiting_input includes continuation_id and the prompt form."
     " Answer that prompt with inventory.continue_action."
     " A disabled menu item returns rejected and the actions list. Read enabled on that list."
-    " Do not retry the write. Read the menu again for the current enabled value."
+    " A rejected reply with reason not ready did not commit the write. The caller may send the command again after the row is ready."
+    " A disabled menu item did not commit the write. Read the menu again. Send the command again only when that item is enabled."
+    " Do not retry a write whose outcome is unknown."
     + OPEN_PROMPT
     + USER_ID
     + WRITE_TIMEOUT
@@ -131,6 +133,7 @@ TOOLS = {
             "Return bounded live inventory UI state."
             " max_rows defaults to 100 and must be 1 through 100."
             " cursor resumes a prior page of the same live row view."
+            " A cursor suffix that is not a complete non-negative integer returns rejected with reason cursor is invalid."
             " A stale cursor returns stale."
             " The reply can be incomplete. Read get_load_state, then read again."
             + READ_TIMEOUT
@@ -165,6 +168,7 @@ TOOLS = {
             "Return one page of direct children of one user-Inventory folder."
             " limit defaults to 100 and is clamped to 1 through 100."
             " A truncated page returns cursor. Pass that cursor back for the next page."
+            " A cursor that is not a complete non-negative integer returns rejected with reason cursor is invalid."
             " The reply can be incomplete while the folder is still loading."
             + USER_ID
             + READ_TIMEOUT
@@ -434,7 +438,11 @@ TOOLS = {
             " The name must be non-empty printable ASCII and must not contain a pipe."
             " The command does not read a prompt answer."
             " If the new folder is not yet visible or not yet renamed, the reply is dispatched"
-            " with folder_id and next_step rename. The caller polls, then calls inventory.rename."
+            " with destination folder_id and next_step rename."
+            " The reply includes created_id when that folder is already in inventory."
+            " When created_id is absent, poll the destination children and take the child UUID that was not present before the create."
+            " Do not infer that UUID from the default name or the current selection."
+            " Then call inventory.rename on that UUID."
             + MENU_WRITE
         ),
         "inputSchema": {
