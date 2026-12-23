@@ -359,6 +359,7 @@ TOOLS = {
             " A Cut answer that does not proceed returns completed with reason cut cancelled."
             " A Rename answer that does not proceed returns completed with reason rename cancelled."
             " A Paste or Paste As Link answer that does not proceed returns completed with reason paste cancelled."
+            " Close of a paste prompt with no form button does not proceed."
             " Any other answer that does not proceed returns completed with reason action cancelled."
             + MENU_WRITE
         ),
@@ -394,6 +395,7 @@ TOOLS = {
             " A cut answer that does not proceed returns completed with reason cut cancelled."
             " A rename answer that does not proceed returns completed with reason rename cancelled."
             " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " Close of a paste prompt with no form button does not proceed."
             " Any other answer that does not proceed returns completed with reason action cancelled."
             " An accepted delete can return completed, dispatched, or awaiting_input for a follow-on prompt."
             + WRITE_TIMEOUT
@@ -431,7 +433,8 @@ TOOLS = {
             " Omit folder_id to create in the user Inventory root."
             " The name must be non-empty printable ASCII and must not contain a pipe."
             " The command does not read a prompt answer."
-            " If the new folder is not yet renamed, the reply can be dispatched with next_step rename."
+            " If the new folder is not yet visible or not yet renamed, the reply is dispatched"
+            " with folder_id and next_step rename. The caller polls, then calls inventory.rename."
             + MENU_WRITE
         ),
         "inputSchema": {
@@ -483,6 +486,7 @@ TOOLS = {
             "Commit Paste into the destination folder."
             + SAME_CALL_PROMPT
             + " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " Close of a paste prompt with no form button does not proceed."
             " A paste that may be partial returns completed_partial."
             " Inspect the destination after that reply."
             + MENU_WRITE
@@ -498,6 +502,7 @@ TOOLS = {
             "Commit Paste As Link into the destination folder."
             + SAME_CALL_PROMPT
             + " A paste answer that does not proceed returns completed with reason paste cancelled."
+            " Close of a paste prompt with no form button does not proceed."
             " A paste that may be partial returns completed_partial."
             " Inspect the destination after that reply."
             + MENU_WRITE

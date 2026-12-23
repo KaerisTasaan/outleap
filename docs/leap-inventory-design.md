@@ -210,7 +210,7 @@ LEAP calls these existing paths and uses their rules.
 | Expand | `LLFolderViewFolder::setOpen` |
 | List selection | Public folder view selection methods. If the intended row is not selected, return `not ready`. `LLInventoryPanel::setSelectionByID` can defer. Clear a pending selection request on failure. |
 | List actions | Open the real list menu, then commit the live item. That item already calls `LLInventoryPanel::doToSelected`. |
-| Open list menu | Select the row, wait for layout, scroll the row into view, then call public `LLFolderView::handleRightMouseDown` at a point in that row title rect. The viewer computes the point. Recheck selection after the handler. |
+| Open list menu | Select the row. If layout is not ready, return `not ready`. Scroll the row into view. If the row title is not in the viewport, return `not ready`. Then call public `LLFolderView::handleRightMouseDown` at a point in that row title rect. The viewer computes the point. Recheck selection after the handler. |
 | Open gear or Add menu | Gear: public `LLMenuButton::handleKeyHere(KEY_RETURN)`. Add: commit `add_btn`, which opens `menu_inventory_add.xml`. |
 | Read open menu | Walk the live menu chain from the opened menu. Follow both `LLMenuItemBranchGL` and `LLContextMenuBranch`. Gear submenus Tabs & Views and Sorting are `LLContextMenuBranch`. `getVisibleMenu` returns the first visible menu child and does not name the owner. |
 | Commit menu item | Recheck the menu token, then live visibility and enabled state. Then call `LLMenuItemGL::onCommit`. A branch item opens its submenu. If the named item sits in a closed submenu, open that parent branch, then commit the item. Return the live label and the item ID. |
@@ -270,7 +270,7 @@ Native Delete and marketplace paste confirms still read live state when a person
 
 Named create fills the renamer only when the editor UUID matches the new folder from the native create path. Do not infer that UUID from the default name or the current selection.
 
-If create succeeds and rename cannot be verified, the reply holds the created UUID, the observed name, and the next step.
+The command observes once. If the new folder is not yet visible, the reply is `dispatched` with the destination `folder_id` and `next_step` `rename`. If create succeeds and rename cannot be verified, the reply holds the created UUID, the observed name, and the next step. The caller polls, then calls `inventory.rename`.
 
 Rename validates the name against the native editor rules before write. `setText` can truncate. LEAP checks length and allowed characters first.
 
