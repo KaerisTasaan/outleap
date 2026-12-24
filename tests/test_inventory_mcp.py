@@ -4,14 +4,13 @@ import unittest
 import uuid
 
 import llsd
+import pytest
 from llsd.serde_notation import LLSDNotationFormatter
 
-try:
-    from mcp import Client
-    from mcp.shared.exceptions import MCPError
-except ImportError:
-    Client = None
-    MCPError = Exception
+pytest.importorskip("mcp")
+
+from mcp import Client
+from mcp.shared.exceptions import MCPError
 
 from outleap.inventory_mcp import (
     INCOMPLETE_LIST_MESSAGE,
@@ -88,7 +87,6 @@ def _with_client(fn):
     return wrapper
 
 
-@unittest.skipIf(Client is None, "mcp extra requires Python 3.11")
 class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
 
     async def _connect_viewer(self) -> FakeViewer:
