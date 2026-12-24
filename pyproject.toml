@@ -38,6 +38,9 @@ tools = [
     "qasync",
     "pyside6-essentials",
 ]
+mcp = [
+    "mcp>=2.4.1,<3",
+]
 
 [project.scripts]
 outleap-agent = "outleap.scripts.agent:agent_main"

@@ -5,9 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import sys
 import uuid
-from typing import Any, Awaitable, Callable, Dict, Optional, TextIO
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Optional
+
+import mcp.server.stdio
+import mcp.types as types
+from mcp.server.context import ServerRequestContext
+from mcp.server.lowlevel import Server
+from mcp.shared.exceptions import MCPError
 
 from .api_wrappers import (
     LLAgentAPI,
@@ -22,8 +28,9 @@ from .protocol import LEAPProtocol
 
 PASTE_PARTIAL_MESSAGE = "Paste complete but may be partial, inspect results to check outcome."
 INCOMPLETE_LIST_MESSAGE = "List may be incomplete, inspect load state."
-MCP_FRAME_LIMIT = 1024 * 1024
 LEAP_HANDSHAKE_SECONDS = 5.0
+SERVER_NAME = "firestorm-inventory"
+SERVER_VERSION = "0.1.0"
 
 WRITE_TOOLS = {
     "inventory.open_panel",
@@ -861,14 +868,10 @@ class InventoryMCPServer:
         self,
         leap_host: str,
         leap_port: int,
-        stdin: Optional[asyncio.StreamReader] = None,
-        stdout: Optional[TextIO] = None,
         leap_timeout: float = 60.0,
     ):
         self._leap_host = leap_host
         self._leap_port = leap_port
-        self._stdin = stdin
-        self._stdout = stdout
         self._leap_timeout = leap_timeout
         self._slot_held = False
         self._leap_client: Optional[LEAPClient] = None
@@ -879,26 +882,100 @@ class InventoryMCPServer:
         self._agent: Optional[LLAgentAPI] = None
         self._notifications: Optional[LLNotificationsAPI] = None
         self._session_watch: Optional[asyncio.Task] = None
-        self._stdout_lock = asyncio.Lock()
-        self._inflight: Dict[Any, asyncio.Task] = {}
-        self._write_sent: Dict[Any, bool] = {}
-        self._cancelled: set = set()
-        self._accepted: set = set()
         self._owned_prompts: Dict[str, str] = {}
+        self._tcp_server: Optional[asyncio.AbstractServer] = None
         self.bound_port: Optional[int] = None
         self.listening = asyncio.Event()
+        self.mcp_server = self._build_mcp_server()
+
+    def _build_mcp_server(self) -> Server:
+        runtime = self
+
+        @asynccontextmanager
+        async def lifespan(_server: Server) -> AsyncIterator[InventoryMCPServer]:
+            await runtime._start_leap_listener()
+            try:
+                yield runtime
+            finally:
+                await runtime._stop_leap_listener()
+
+        async def on_list_tools(
+            _ctx: ServerRequestContext, _params: Optional[types.PaginatedRequestParams]
+        ) -> types.ListToolsResult:
+            return types.ListToolsResult(
+                tools=[
+                    types.Tool(
+                        name=name,
+                        description=details["description"],
+                        input_schema=details["inputSchema"],
+                    )
+                    for name, details in TOOLS.items()
+                ]
+            )
+
+        async def on_call_tool(
+            _ctx: ServerRequestContext, params: types.CallToolRequestParams
+        ) -> types.CallToolResult:
+            if params.name not in TOOLS:
+                raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown tool: {params.name}")
+            try:
+                result = await runtime._call_tool(params.name, params.arguments or {})
+            except asyncio.CancelledError:
+                if params.name in WRITE_TOOLS:
+                    return _tool_error("unknown outcome")
+                raise
+            except UnknownOutcome:
+                return _tool_error("unknown outcome")
+            except OwnedPrompt as exc:
+                payload = _jsonable(exc.args[0])
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=json.dumps(payload, default=str))],
+                    structured_content=payload,
+                )
+            except Exception as exc:
+                return _tool_error(str(exc))
+            payload = _jsonable(result)
+            tool_result = types.CallToolResult(
+                content=[types.TextContent(type="text", text=json.dumps(payload, default=str))],
+                structured_content=payload,
+            )
+            if isinstance(payload, dict) and payload.get("error"):
+                tool_result.is_error = True
+            return tool_result
+
+        return Server(
+            SERVER_NAME,
+            version=SERVER_VERSION,
+            lifespan=lifespan,
+            on_list_tools=on_list_tools,
+            on_call_tool=on_call_tool,
+        )
 
     async def start(self) -> None:
-        server = await asyncio.start_server(self._accept_leap, self._leap_host, self._leap_port)
-        sockets = server.sockets or []
+        async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
+            await self.mcp_server.run(
+                read_stream,
+                write_stream,
+                self.mcp_server.create_initialization_options(),
+            )
+
+    async def _start_leap_listener(self) -> None:
+        self._tcp_server = await asyncio.start_server(
+            self._accept_leap, self._leap_host, self._leap_port
+        )
+        sockets = self._tcp_server.sockets or []
         if sockets:
             self.bound_port = sockets[0].getsockname()[1]
         self.listening.set()
-        try:
-            await self._serve_mcp()
-        finally:
+
+    async def _stop_leap_listener(self) -> None:
+        server = self._tcp_server
+        self._tcp_server = None
+        self.listening.clear()
+        if server is not None:
             server.close()
-            await self._drop_session(self._leap_client)
+        await self._drop_session(self._leap_client)
+        if server is not None:
             await server.wait_closed()
 
     async def _accept_leap(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -965,233 +1042,6 @@ class InventoryMCPServer:
         client.disconnect()
         self._clear_slot(client)
 
-    async def _serve_mcp(self) -> None:
-        reader = self._stdin
-        if reader is None:
-            reader = asyncio.StreamReader(limit=MCP_FRAME_LIMIT)
-            protocol = asyncio.StreamReaderProtocol(reader)
-            await asyncio.get_running_loop().connect_read_pipe(lambda: protocol, sys.stdin)
-        pending: set = set()
-        buffer = bytearray()
-        discarding = False
-        try:
-            while True:
-                chunk = await reader.read(65536)
-                if not chunk:
-                    break
-                if discarding:
-                    newline = chunk.find(b"\n")
-                    if newline < 0:
-                        continue
-                    chunk = chunk[newline + 1 :]
-                    discarding = False
-                    if not chunk:
-                        continue
-                buffer.extend(chunk)
-                while True:
-                    newline = buffer.find(b"\n")
-                    if newline < 0:
-                        if len(buffer) > MCP_FRAME_LIMIT:
-                            buffer.clear()
-                            discarding = True
-                            await self._write_message(
-                                {
-                                    "jsonrpc": "2.0",
-                                    "id": None,
-                                    "error": {"code": -32700, "message": "Parse error"},
-                                }
-                            )
-                        break
-                    line = bytes(buffer[: newline + 1])
-                    del buffer[: newline + 1]
-                    if len(line) > MCP_FRAME_LIMIT:
-                        await self._write_message(
-                            {
-                                "jsonrpc": "2.0",
-                                "id": None,
-                                "error": {"code": -32700, "message": "Parse error"},
-                            }
-                        )
-                        continue
-                    try:
-                        request = json.loads(line.decode("utf-8"))
-                    except (UnicodeDecodeError, json.JSONDecodeError):
-                        await self._write_message(
-                            {
-                                "jsonrpc": "2.0",
-                                "id": None,
-                                "error": {"code": -32700, "message": "Parse error"},
-                            }
-                        )
-                        continue
-                    await self._dispatch_line(request, pending)
-        finally:
-            for task in list(pending):
-                task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-
-    @staticmethod
-    def _valid_request_id(value: Any) -> bool:
-        return isinstance(value, (str, int)) and not isinstance(value, bool)
-
-    async def _dispatch_line(self, request: Any, pending: set) -> None:
-        request_id = request.get("id") if isinstance(request, dict) else None
-        if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
-            await self._write_message(
-                {
-                    "jsonrpc": "2.0",
-                    "id": request_id if self._valid_request_id(request_id) else None,
-                    "error": {"code": -32600, "message": "Invalid Request"},
-                }
-            )
-            return
-        if "id" not in request:
-            await self._handle_notification(request)
-            return
-        if not self._valid_request_id(request_id):
-            await self._write_message(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32600, "message": "Invalid Request"},
-                }
-            )
-            return
-        if not isinstance(request.get("method"), str):
-            await self._write_message(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32600, "message": "Invalid Request"},
-                }
-            )
-            return
-        self._accepted.add(request_id)
-        task = asyncio.create_task(self._run_request(request))
-        pending.add(task)
-        task.add_done_callback(pending.discard)
-
-    async def _handle_notification(self, request: Dict[str, Any]) -> None:
-        method = request.get("method")
-        if method == "notifications/cancelled":
-            params = request.get("params")
-            if not isinstance(params, dict):
-                return
-            request_id = params.get("requestId")
-            if not self._valid_request_id(request_id):
-                return
-            if request_id not in self._accepted and request_id not in self._inflight:
-                return
-            self._cancelled.add(request_id)
-            task = self._inflight.get(request_id)
-            if task is not None:
-                task.cancel()
-            return
-        # notifications/initialized and other notices need no reply.
-
-    async def _run_request(self, request: Dict[str, Any]) -> None:
-        request_id = request.get("id")
-        if request_id in self._cancelled:
-            self._cancelled.discard(request_id)
-            self._accepted.discard(request_id)
-            return
-        self._inflight[request_id] = asyncio.current_task()
-        self._write_sent[request_id] = False
-        try:
-            response = await self._handle(request)
-        except asyncio.CancelledError:
-            if request_id in self._cancelled and not self._write_sent.get(request_id):
-                return
-            if self._write_sent.get(request_id):
-                response = self._tool_error(request_id, "unknown outcome")
-            else:
-                response = self._tool_error(request_id, "LEAP is unavailable")
-        finally:
-            self._inflight.pop(request_id, None)
-            self._write_sent.pop(request_id, None)
-            self._cancelled.discard(request_id)
-            self._accepted.discard(request_id)
-        if response is not None:
-            await self._write_message(response)
-
-    async def _handle(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        method = request.get("method")
-        request_id = request.get("id")
-        if method == "initialize":
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "firestorm-inventory", "version": "0.1.0"},
-                },
-            }
-        if method == "ping":
-            return {"jsonrpc": "2.0", "id": request_id, "result": {}}
-        if method == "tools/list":
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {"tools": [{"name": name, **details} for name, details in TOOLS.items()]},
-            }
-        if method == "tools/call":
-            params = request.get("params")
-            if not isinstance(params, dict) or "name" not in params:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "error": {"code": -32602, "message": "Invalid params"},
-                }
-            if params["name"] not in TOOLS:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "error": {"code": -32602, "message": f"Unknown tool: {params['name']}"},
-                }
-            try:
-                result = await self._call_tool(request_id, params["name"], params.get("arguments") or {})
-                payload = {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "result": {
-                        "content": [{"type": "text", "text": json.dumps(result, default=str)}],
-                        "structuredContent": result,
-                    },
-                }
-                if isinstance(result, dict) and result.get("error"):
-                    payload["result"]["isError"] = True
-                return payload
-            except UnknownOutcome:
-                return self._tool_error(request_id, "unknown outcome")
-            except OwnedPrompt as exc:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "result": {
-                        "content": [{"type": "text", "text": json.dumps(exc.args[0], default=str)}],
-                        "structuredContent": exc.args[0],
-                    },
-                }
-            except Exception as exc:
-                return self._tool_error(request_id, str(exc))
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "error": {"code": -32601, "message": f"Unknown method: {method}"},
-        }
-
-    def _tool_error(self, request_id: Any, message: str) -> Dict[str, Any]:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": {
-                "isError": True,
-                "content": [{"type": "text", "text": message}],
-            },
-        }
-
     def _remember_owned_prompt(self, name: str, reply: Dict[str, Any]) -> None:
         if reply.get("result") != "awaiting_input":
             if name in {"inventory.continue_action", "session.continue_quit"}:
@@ -1241,7 +1091,7 @@ class InventoryMCPServer:
             }
         )
 
-    async def _call_tool(self, request_id: Any, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    async def _call_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if (
             self._leap_client is None
             or not self._leap_client.connected
@@ -1362,10 +1212,11 @@ class InventoryMCPServer:
         }
         if name not in calls:
             raise ValueError(f"Unknown inventory tool: {name}")
+        write_sent = False
         try:
             result = calls[name]()
             if name in WRITE_TOOLS:
-                self._write_sent[request_id] = True
+                write_sent = True
             timeout = self._leap_timeout
             if name == "session.wait_ready":
                 timeout = self._wait_ready_timeout(args.get("timeout_seconds", 120))
@@ -1378,11 +1229,13 @@ class InventoryMCPServer:
                 raise UnknownOutcome("unknown outcome") from exc
             raise RuntimeError("LEAP request timed out") from exc
         except asyncio.CancelledError:
+            if write_sent:
+                raise UnknownOutcome("unknown outcome")
             raise
         except Exception:
             if (
                 name in WRITE_TOOLS
-                and self._write_sent.get(request_id)
+                and write_sent
                 and (self._leap_client is None or not self._leap_client.connected)
             ):
                 raise UnknownOutcome("unknown outcome")
@@ -1405,12 +1258,16 @@ class InventoryMCPServer:
         timeout = self._parse_wait_timeout(timeout_seconds)
         return await self._startup.wait_ready(timeout)
 
-    async def _write_message(self, message: Dict[str, Any]) -> None:
-        payload = json.dumps(message, separators=(",", ":"), default=str) + "\n"
-        async with self._stdout_lock:
-            stream = self._stdout if self._stdout is not None else sys.stdout
-            stream.write(payload)
-            stream.flush()
+
+def _jsonable(value: Any) -> Any:
+    return json.loads(json.dumps(value, default=str))
+
+
+def _tool_error(message: str) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=message)],
+        is_error=True,
+    )
 
 
 def main() -> None:
