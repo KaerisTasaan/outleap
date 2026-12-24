@@ -24,7 +24,7 @@ This `fork` branch adds typed inventory LEAP wrappers and the stdio MCP server `
 
 ## Inventory MCP
 
-`firestorm-inventory-mcp` uses official Python `mcp` `v2.4.x` (`mcp.server.lowlevel.Server` and `mcp.server.stdio.stdio_server`). Install it with `pip install -e .[mcp]` on Python 3.11 or newer. Core Outleap stays on Python 3.8. An unknown tool name returns JSON-RPC error `-32602`. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process. The single-slot TCP `127.0.0.1:9063` LEAP listener starts in the MCP server lifespan.
+`firestorm-inventory-mcp` uses official Python `mcp` `v2.4.x` (`mcp.server.lowlevel.Server` and `mcp.server.stdio.stdio_server`). Install this package with `pip install -e .` on Python 3.11 or newer. An unknown tool name returns JSON-RPC error `-32602`. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process. The single-slot TCP `127.0.0.1:9063` LEAP listener starts in the MCP server lifespan.
 
 Start order:
 
@@ -110,7 +110,7 @@ See <https://bitbucket.org/lindenlab/leap/src/main/> for more details on LEAP.
 
 ## Installing
 
-`pip install outleap`, or `pip install -e .` to install from source. Install `firestorm-inventory-mcp` with `pip install -e .[mcp]` on Python 3.11 or newer.
+`pip install outleap`, or `pip install -e .` to install from source. This package needs Python 3.11 or newer.
 
 If you want to use the LEAP REPL or UI inspector, do `pip install outleap[tools]`, or `pip install -e .[tools]`.
 

@@ -887,7 +887,7 @@ class InventoryMCPServer:
         self._tcp_server: Optional[asyncio.AbstractServer] = None
         self.bound_port: Optional[int] = None
         self.listening = asyncio.Event()
-        self.mcp_server = self._build_mcp_server()
+        self.mcp_server: Optional[Server] = None
 
     def _build_mcp_server(self) -> Server:
         runtime = self
@@ -917,28 +917,7 @@ class InventoryMCPServer:
         async def on_call_tool(
             _ctx: ServerRequestContext, params: types.CallToolRequestParams
         ) -> types.CallToolResult:
-            if params.name not in TOOLS:
-                raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown tool: {params.name}")
-            try:
-                result = await runtime._call_tool(params.name, params.arguments or {})
-            except UnknownOutcome:
-                return _tool_error("unknown outcome")
-            except OwnedPrompt as exc:
-                payload = _jsonable(exc.args[0])
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=json.dumps(payload, default=str))],
-                    structured_content=payload,
-                )
-            except Exception as exc:
-                return _tool_error(str(exc))
-            payload = _jsonable(result)
-            tool_result = types.CallToolResult(
-                content=[types.TextContent(type="text", text=json.dumps(payload, default=str))],
-                structured_content=payload,
-            )
-            if isinstance(payload, dict) and payload.get("error"):
-                tool_result.is_error = True
-            return tool_result
+            return await runtime.invoke_tool(params.name, params.arguments or {})
 
         return Server(
             SERVER_NAME,
@@ -948,7 +927,32 @@ class InventoryMCPServer:
             on_call_tool=on_call_tool,
         )
 
+    async def invoke_tool(self, name: str, args: Dict[str, Any]) -> types.CallToolResult:
+        if name not in TOOLS:
+            raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown tool: {name}")
+        try:
+            result = await self._call_tool(name, args)
+        except UnknownOutcome:
+            return _tool_error("unknown outcome")
+        except OwnedPrompt as exc:
+            payload = _jsonable(exc.args[0])
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=json.dumps(payload, default=str))],
+                structured_content=payload,
+            )
+        except Exception as exc:
+            return _tool_error(str(exc))
+        payload = _jsonable(result)
+        tool_result = types.CallToolResult(
+            content=[types.TextContent(type="text", text=json.dumps(payload, default=str))],
+            structured_content=payload,
+        )
+        if isinstance(payload, dict) and payload.get("error"):
+            tool_result.is_error = True
+        return tool_result
+
     async def start(self) -> None:
+        self.mcp_server = self._build_mcp_server()
         async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
             await self.mcp_server.run(
                 read_stream,
@@ -1209,14 +1213,14 @@ class InventoryMCPServer:
         }
         if name not in calls:
             raise ValueError(f"Unknown inventory tool: {name}")
+        timeout = self._leap_timeout
+        if name == "session.wait_ready":
+            timeout = self._wait_ready_timeout(args.get("timeout_seconds", 120))
         write_sent = False
         try:
             result = calls[name]()
             if name in WRITE_TOOLS:
                 write_sent = True
-            timeout = self._leap_timeout
-            if name == "session.wait_ready":
-                timeout = self._wait_ready_timeout(args.get("timeout_seconds", 120))
             reply = await asyncio.wait_for(result, timeout=timeout)
             mapped = map_viewer_reply(reply)
             self._remember_owned_prompt(name, mapped)
