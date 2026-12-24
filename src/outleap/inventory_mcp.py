@@ -100,7 +100,8 @@ PROMPT_ARGUMENTS = {
 }
 
 WRITE_TIMEOUT = (
-    " A timeout or a cancel after this call is sent returns unknown outcome. Do not retry that call."
+    " A timeout after this call is sent returns unknown outcome."
+    " A cancel after this call is sent sends no reply. Do not retry that call."
 )
 READ_TIMEOUT = " A timeout returns LEAP request timed out."
 USER_ID = " A Library UUID or a UUID outside user Inventory returns rejected."
@@ -920,10 +921,6 @@ class InventoryMCPServer:
                 raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown tool: {params.name}")
             try:
                 result = await runtime._call_tool(params.name, params.arguments or {})
-            except asyncio.CancelledError:
-                if params.name in WRITE_TOOLS:
-                    return _tool_error("unknown outcome")
-                raise
             except UnknownOutcome:
                 return _tool_error("unknown outcome")
             except OwnedPrompt as exc:
@@ -1229,6 +1226,9 @@ class InventoryMCPServer:
                 raise UnknownOutcome("unknown outcome") from exc
             raise RuntimeError("LEAP request timed out") from exc
         except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                raise
             if write_sent:
                 raise UnknownOutcome("unknown outcome")
             raise
