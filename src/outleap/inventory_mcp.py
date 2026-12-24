@@ -1235,7 +1235,7 @@ class InventoryMCPServer:
                 raise
             if write_sent:
                 raise UnknownOutcome("unknown outcome")
-            raise
+            raise RuntimeError("LEAP is unavailable")
         except Exception:
             if (
                 name in WRITE_TOOLS

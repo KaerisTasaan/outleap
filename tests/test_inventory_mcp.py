@@ -545,6 +545,23 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("LEAP request timed out", result.content[0].text)
         self.assertEqual(1, server._inventory.get_root.await_count)
 
+    async def test_read_disconnect_is_leap_unavailable(self):
+        server = _ready_server()
+        started = asyncio.Event()
+        reply = asyncio.get_running_loop().create_future()
+
+        async def hang(*_args, **_kwargs):
+            started.set()
+            return await reply
+
+        server._inventory.get_root.side_effect = hang
+        task = asyncio.create_task(server.invoke_tool("inventory.get_root", {}))
+        await started.wait()
+        reply.cancel()
+        result = await task
+        self.assertEqual(True, result.is_error)
+        self.assertEqual("LEAP is unavailable", result.content[0].text)
+
     async def test_write_disconnect_is_unknown(self):
         server = _ready_server()
 
@@ -556,6 +573,21 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         result = await server.invoke_tool("inventory.delete", {})
         self.assertEqual(True, result.is_error)
         self.assertEqual("unknown outcome", result.content[0].text)
+
+    async def test_cancel_during_read_raises(self):
+        server = _ready_server()
+        started = asyncio.Event()
+
+        async def hang(*_args, **_kwargs):
+            started.set()
+            await asyncio.get_running_loop().create_future()
+
+        server._inventory.get_root.side_effect = hang
+        task = asyncio.create_task(server.invoke_tool("inventory.get_root", {}))
+        await started.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
 
     async def test_cancel_after_write_raises(self):
         server = _ready_server()
@@ -696,9 +728,12 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         server = InventoryMCPServer("127.0.0.1", 9063)
         server._slot_held = True
         writer = self._writer()
-        await server._accept_leap(Mock(), writer)
+        with patch("outleap.inventory_mcp.LEAPClient") as leap_client:
+            await server._accept_leap(Mock(), writer)
+        leap_client.assert_not_called()
         writer.close.assert_called_once_with()
         writer.wait_closed.assert_awaited_once_with()
+        self.assertEqual(True, server._slot_held)
         self.assertIsNone(server._leap_client)
 
     async def test_failed_handshake_leaves_slot_free(self):
