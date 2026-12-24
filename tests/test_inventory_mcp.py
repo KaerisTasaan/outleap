@@ -564,13 +564,18 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
 
     async def test_write_disconnect_is_unknown(self):
         server = _ready_server()
+        started = asyncio.Event()
+        reply = asyncio.get_running_loop().create_future()
 
-        async def drop(*_args, **_kwargs):
-            server._leap_client.connected = False
-            raise RuntimeError("gone")
+        async def hang(*_args, **_kwargs):
+            started.set()
+            return await reply
 
-        server._inventory.delete_selection.side_effect = drop
-        result = await server.invoke_tool("inventory.delete", {})
+        server._inventory.delete_selection.side_effect = hang
+        task = asyncio.create_task(server.invoke_tool("inventory.delete", {}))
+        await started.wait()
+        reply.cancel()
+        result = await task
         self.assertEqual(True, result.is_error)
         self.assertEqual("unknown outcome", result.content[0].text)
 
