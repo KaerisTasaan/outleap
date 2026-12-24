@@ -1,364 +1,466 @@
 import asyncio
-import io
-import json
 import unittest
 import uuid
+from unittest.mock import AsyncMock, Mock, patch
 
-import llsd
-from llsd.serde_notation import LLSDNotationFormatter
+from mcp.shared.exceptions import MCPError
 
 from outleap.inventory_mcp import (
     INCOMPLETE_LIST_MESSAGE,
-    MCP_FRAME_LIMIT,
     PASTE_PARTIAL_MESSAGE,
     TOOLS,
-    InventoryMCPServer,
     WRITE_TOOLS,
+    InventoryMCPServer,
+    map_viewer_reply,
 )
 
-FORMATTER = LLSDNotationFormatter()
+TOOL_NAMES = [
+    "inventory.open_panel",
+    "inventory.get_ui_state",
+    "inventory.get_root",
+    "inventory.get_items_info",
+    "inventory.get_direct_descendants",
+    "inventory.expand_folder",
+    "inventory.collapse_folder",
+    "inventory.set_filter",
+    "inventory.set_tab",
+    "inventory.get_load_state",
+    "inventory.set_sort",
+    "inventory.select",
+    "inventory.add_to_selection",
+    "inventory.remove_from_selection",
+    "inventory.open_menu",
+    "inventory.get_context_actions",
+    "inventory.invoke_context_action",
+    "inventory.close_menu",
+    "inventory.continue_action",
+    "inventory.rename",
+    "inventory.create_folder",
+    "inventory.delete",
+    "inventory.copy",
+    "inventory.cut",
+    "inventory.paste",
+    "inventory.paste_link",
+    "inventory.protect",
+    "inventory.unprotect",
+    "inventory.get_permissions",
+    "inventory.resolve_link",
+    "inventory.get_link_replace_state",
+    "inventory.set_link_replace_source",
+    "inventory.set_link_replace_target",
+    "inventory.set_link_replace_delete_only",
+    "inventory.refresh_link_replace",
+    "inventory.start_link_replace",
+    "inventory.stop_link_replace",
+    "session.login",
+    "session.login_state",
+    "session.wait_ready",
+    "session.quit",
+    "session.continue_quit",
+    "session.set_autorespond",
+    "session.set_unavailable",
+    "session.set_autorespond_reply",
+    "session.set_unavailable_reply",
+    "session.get_rlv_saved",
+    "session.get_rlv_live",
+    "session.set_rlv_saved",
+    "notification.list",
+    "notification.respond",
+]
+
+ITEM_ID = "11111111-1111-1111-1111-111111111111"
+FOLDER_ID = "22222222-2222-2222-2222-222222222222"
+OBJECT_ID = "33333333-3333-3333-3333-333333333333"
+CONTINUATION_ID = "44444444-4444-4444-4444-444444444444"
+NOTIFY_ID = "55555555-5555-5555-5555-555555555555"
 
 
-def _leap_frame(pump, data) -> bytes:
-    payload = FORMATTER.format({"pump": pump, "data": data})
-    return str(len(payload)).encode("utf-8") + b":" + payload
+def _ready_server(leap_timeout=1.0) -> InventoryMCPServer:
+    server = InventoryMCPServer("127.0.0.1", 9063, leap_timeout=leap_timeout)
+    client = Mock()
+    client.connected = True
+    server._leap_client = client
+    server._inventory = AsyncMock()
+    server._login = AsyncMock()
+    server._startup = AsyncMock()
+    server._app = AsyncMock()
+    server._agent = AsyncMock()
+    server._notifications = AsyncMock()
+    return server
 
 
-async def _read_leap(reader: asyncio.StreamReader):
-    length = int((await reader.readuntil(b":"))[:-1].decode("utf-8"))
-    payload = await reader.readexactly(length)
-    return llsd.parse_notation(payload)
-
-
-class FakeViewer:
-    def __init__(self, host: str, port: int):
-        self.host = host
-        self.port = port
-        self.reader = None
-        self.writer = None
-        self.commands = []
-
-    async def connect(self) -> None:
-        self.reader, self.writer = await asyncio.open_connection(self.host, self.port)
-        self.writer.write(
-            _leap_frame(
-                "reply_pump",
-                {"command": "cmd_pump", "process_id": 1, "args": []},
-            )
-        )
-        await self.writer.drain()
-
-    async def close(self) -> None:
-        if self.writer is not None:
-            self.writer.close()
-            try:
-                await self.writer.wait_closed()
-            except Exception:
-                pass
-            self.writer = None
-
-    async def reply_next(self, extra=None) -> dict:
-        message = await asyncio.wait_for(_read_leap(self.reader), timeout=2)
-        self.commands.append(message)
-        data = dict(extra or {})
-        data["reqid"] = message["data"]["reqid"]
-        self.writer.write(_leap_frame("reply_pump", data))
-        await self.writer.drain()
-        return message
-
-
-class StdoutSink:
-    def __init__(self):
-        self._chunks = []
-        self.lines = asyncio.Queue()
-        self._buf = ""
-
-    def write(self, text: str) -> int:
-        self._buf += text
-        while "\n" in self._buf:
-            line, self._buf = self._buf.split("\n", 1)
-            if line:
-                self.lines.put_nowait(json.loads(line))
-        return len(text)
-
-    def flush(self) -> None:
-        return None
+def _tool_cases():
+    item = uuid.UUID(ITEM_ID)
+    folder = uuid.UUID(FOLDER_ID)
+    obj = uuid.UUID(OBJECT_ID)
+    continuation = uuid.UUID(CONTINUATION_ID)
+    notify = uuid.UUID(NOTIFY_ID)
+    return [
+        ("inventory.open_panel", {}, "_inventory", "open_panel", (), {}),
+        (
+            "inventory.get_ui_state",
+            {"max_rows": 10, "cursor": "c1"},
+            "_inventory",
+            "get_ui_state",
+            (10, "c1"),
+            {},
+        ),
+        ("inventory.get_root", {}, "_inventory", "get_root", (), {}),
+        (
+            "inventory.get_items_info",
+            {"item_ids": [ITEM_ID]},
+            "_inventory",
+            "get_user_items_info",
+            ([item],),
+            {},
+        ),
+        (
+            "inventory.get_direct_descendants",
+            {"folder_id": FOLDER_ID, "limit": 5, "cursor": "2"},
+            "_inventory",
+            "get_user_direct_descendants",
+            (folder,),
+            {"limit": 5, "cursor": "2"},
+        ),
+        (
+            "inventory.expand_folder",
+            {"folder_id": FOLDER_ID},
+            "_inventory",
+            "expand_folder",
+            (folder,),
+            {},
+        ),
+        (
+            "inventory.collapse_folder",
+            {"folder_id": FOLDER_ID},
+            "_inventory",
+            "collapse_folder",
+            (folder,),
+            {},
+        ),
+        ("inventory.set_filter", {"filter": "hat"}, "_inventory", "set_filter", ("hat",), {}),
+        ("inventory.set_tab", {"tab": "Recent"}, "_inventory", "set_tab", ("Recent",), {}),
+        (
+            "inventory.get_load_state",
+            {"folder_id": FOLDER_ID, "item_id": ITEM_ID},
+            "_inventory",
+            "get_load_state",
+            (),
+            {"folder_id": folder, "item_id": item},
+        ),
+        (
+            "inventory.set_sort",
+            {"sort_by": "date", "folders_always_by_name": True, "system_folders_to_top": False},
+            "_inventory",
+            "set_sort",
+            (),
+            {
+                "sort_by": "date",
+                "folders_always_by_name": True,
+                "system_folders_to_top": False,
+            },
+        ),
+        (
+            "inventory.select",
+            {"object_ids": [OBJECT_ID]},
+            "_inventory",
+            "select_objects",
+            ([obj],),
+            {},
+        ),
+        (
+            "inventory.add_to_selection",
+            {"object_ids": [OBJECT_ID]},
+            "_inventory",
+            "add_to_selection",
+            ([obj],),
+            {},
+        ),
+        (
+            "inventory.remove_from_selection",
+            {"object_ids": [OBJECT_ID]},
+            "_inventory",
+            "remove_from_selection",
+            ([obj],),
+            {},
+        ),
+        ("inventory.open_menu", {"menu": "gear"}, "_inventory", "open_menu", ("gear",), {}),
+        (
+            "inventory.get_context_actions",
+            {"menu_token": "tok"},
+            "_inventory",
+            "get_context_actions",
+            ("tok",),
+            {},
+        ),
+        (
+            "inventory.invoke_context_action",
+            {"menu_token": "tok", "action_id": "Copy", "arguments": {"accept": True}},
+            "_inventory",
+            "invoke_context_action",
+            ("tok", "Copy", {"accept": True}),
+            {},
+        ),
+        ("inventory.close_menu", {"menu_token": "tok"}, "_inventory", "close_menu", ("tok",), {}),
+        (
+            "inventory.continue_action",
+            {"continuation_id": CONTINUATION_ID, "arguments": {"accept": True}},
+            "_inventory",
+            "continue_action",
+            (continuation, {"accept": True}),
+            {},
+        ),
+        (
+            "inventory.rename",
+            {"object_id": OBJECT_ID, "name": "Box", "arguments": {"accept": True}},
+            "_inventory",
+            "rename_object",
+            (obj, "Box", {"accept": True}),
+            {},
+        ),
+        (
+            "inventory.create_folder",
+            {"name": "Box", "folder_id": FOLDER_ID},
+            "_inventory",
+            "create_folder",
+            ("Box", folder),
+            {},
+        ),
+        (
+            "inventory.delete",
+            {"arguments": {"accept": True}},
+            "_inventory",
+            "delete_selection",
+            ({"accept": True},),
+            {},
+        ),
+        ("inventory.copy", {}, "_inventory", "copy_selection", (), {}),
+        (
+            "inventory.cut",
+            {"arguments": {"accept": False}},
+            "_inventory",
+            "cut_selection",
+            ({"accept": False},),
+            {},
+        ),
+        (
+            "inventory.paste",
+            {"folder_id": FOLDER_ID, "arguments": {"accept": True}},
+            "_inventory",
+            "paste_into",
+            (folder, {"accept": True}),
+            {},
+        ),
+        (
+            "inventory.paste_link",
+            {"folder_id": FOLDER_ID},
+            "_inventory",
+            "paste_link_into",
+            (folder, None),
+            {},
+        ),
+        (
+            "inventory.protect",
+            {"folder_id": FOLDER_ID},
+            "_inventory",
+            "protect_folder",
+            (folder, None),
+            {},
+        ),
+        (
+            "inventory.unprotect",
+            {"folder_id": FOLDER_ID},
+            "_inventory",
+            "unprotect_folder",
+            (folder, None),
+            {},
+        ),
+        (
+            "inventory.get_permissions",
+            {"object_id": OBJECT_ID},
+            "_inventory",
+            "get_permissions",
+            (obj,),
+            {},
+        ),
+        (
+            "inventory.resolve_link",
+            {"object_id": OBJECT_ID},
+            "_inventory",
+            "resolve_link",
+            (obj,),
+            {},
+        ),
+        ("inventory.get_link_replace_state", {}, "_inventory", "get_link_replace_state", (), {}),
+        (
+            "inventory.set_link_replace_source",
+            {"item_id": ITEM_ID},
+            "_inventory",
+            "set_link_replace_source",
+            (item,),
+            {},
+        ),
+        (
+            "inventory.set_link_replace_target",
+            {"item_id": ITEM_ID},
+            "_inventory",
+            "set_link_replace_target",
+            (item,),
+            {},
+        ),
+        (
+            "inventory.set_link_replace_delete_only",
+            {"enabled": True},
+            "_inventory",
+            "set_link_replace_delete_only",
+            (True,),
+            {},
+        ),
+        ("inventory.refresh_link_replace", {}, "_inventory", "refresh_link_replace", (), {}),
+        ("inventory.start_link_replace", {}, "_inventory", "start_link_replace", (), {}),
+        ("inventory.stop_link_replace", {}, "_inventory", "stop_link_replace", (), {}),
+        ("session.login", {}, "_login", "commit_login", (), {}),
+        ("session.login_state", {}, "_startup", "get_startup_state", (), {}),
+        (
+            "session.wait_ready",
+            {"timeout_seconds": 5},
+            "_startup",
+            "wait_ready",
+            (5.0,),
+            {},
+        ),
+        ("session.quit", {}, "_app", "user_quit", (), {}),
+        (
+            "session.continue_quit",
+            {"continuation_id": CONTINUATION_ID},
+            "_app",
+            "continue_quit",
+            (continuation, None),
+            {},
+        ),
+        (
+            "session.set_autorespond",
+            {"enabled": True},
+            "_agent",
+            "set_autorespond",
+            (True,),
+            {},
+        ),
+        (
+            "session.set_unavailable",
+            {"enabled": False},
+            "_agent",
+            "set_unavailable",
+            (False,),
+            {},
+        ),
+        (
+            "session.set_autorespond_reply",
+            {"message": "away"},
+            "_agent",
+            "set_autorespond_reply",
+            ("away",),
+            {},
+        ),
+        (
+            "session.set_unavailable_reply",
+            {"message": "busy"},
+            "_agent",
+            "set_unavailable_reply",
+            ("busy",),
+            {},
+        ),
+        ("session.get_rlv_saved", {}, "_agent", "get_rlv_saved", (), {}),
+        ("session.get_rlv_live", {}, "_agent", "get_rlv_live", (), {}),
+        (
+            "session.set_rlv_saved",
+            {"enabled": True},
+            "_agent",
+            "set_rlv_saved",
+            (True,),
+            {},
+        ),
+        (
+            "notification.list",
+            {"channel": "Visible"},
+            "_notifications",
+            "list_channel_notifications",
+            ("Visible",),
+            {},
+        ),
+        (
+            "notification.respond",
+            {"uuid": NOTIFY_ID, "response": {"Yes": True}},
+            "_notifications",
+            "respond_with_reply",
+            (notify, {"Yes": True}),
+            {},
+        ),
+    ]
 
 
 class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self) -> None:
-        self.stdin = asyncio.StreamReader()
-        self.stdout = StdoutSink()
-        self.server = InventoryMCPServer("127.0.0.1", 0, stdin=self.stdin, stdout=self.stdout, leap_timeout=2)
-        self.task = asyncio.create_task(self.server.start())
-        await asyncio.wait_for(self.server.listening.wait(), timeout=2)
-        self.viewer = None
+    def test_tool_table_lists_the_51_names(self):
+        self.assertEqual(TOOL_NAMES, list(TOOLS))
+        self.assertEqual(51, len(TOOLS))
+        self.assertNotIn("session.apply_defaults", TOOLS)
+        self.assertNotIn("inventory.select_object", TOOLS)
+        self.assertNotIn("inventory.enter_single_folder", TOOLS)
+        self.assertNotIn("inventory.leave_single_folder", TOOLS)
+        self.assertNotIn("inventory.set_view_mode", TOOLS)
 
-    async def asyncTearDown(self) -> None:
-        if self.viewer is not None:
-            await self.viewer.close()
-        self.stdin.feed_eof()
-        try:
-            await asyncio.wait_for(self.task, timeout=2)
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            self.task.cancel()
-
-    async def _send(self, message: dict) -> None:
-        self.stdin.feed_data((json.dumps(message) + "\n").encode("utf-8"))
-
-    async def _recv(self) -> dict:
-        return await asyncio.wait_for(self.stdout.lines.get(), timeout=2)
-
-    async def _connect_viewer(self) -> FakeViewer:
-        viewer = FakeViewer("127.0.0.1", self.server.bound_port)
-        await viewer.connect()
-        for _ in range(50):
-            if self.server._leap_client is not None:
-                break
-            await asyncio.sleep(0.02)
-        self.assertIsNotNone(self.server._leap_client)
-        self.viewer = viewer
-        return viewer
-
-    async def test_initialize_and_tools(self):
-        await self._send({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        initialize = await self._recv()
-        await self._send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        tools = await self._recv()
-
-        self.assertEqual("firestorm-inventory", initialize["result"]["serverInfo"]["name"])
-        names = [tool["name"] for tool in tools["result"]["tools"]]
-        self.assertEqual(list(TOOLS), names)
-        self.assertEqual(51, len(names))
-        self.assertNotIn("session.apply_defaults", names)
-        self.assertNotIn("inventory.select_object", names)
-        self.assertNotIn("inventory.enter_single_folder", names)
-        self.assertNotIn("inventory.leave_single_folder", names)
-        self.assertNotIn("inventory.set_view_mode", names)
-        for required in (
-            "inventory.get_root",
-            "inventory.set_tab",
-            "inventory.get_load_state",
-            "inventory.open_menu",
-            "inventory.close_menu",
-            "inventory.copy",
-            "inventory.cut",
-            "inventory.paste",
-            "inventory.paste_link",
-            "inventory.protect",
-            "inventory.unprotect",
-            "inventory.get_permissions",
-            "session.continue_quit",
-            "session.set_autorespond",
-            "session.set_unavailable",
-            "session.set_autorespond_reply",
-            "session.set_unavailable_reply",
-            "session.get_rlv_saved",
-            "session.get_rlv_live",
-            "session.set_rlv_saved",
-            "inventory.get_link_replace_state",
-            "inventory.set_link_replace_source",
-            "inventory.set_link_replace_target",
-            "inventory.set_link_replace_delete_only",
-            "inventory.refresh_link_replace",
-            "inventory.start_link_replace",
-            "inventory.stop_link_replace",
-        ):
-            self.assertIn(required, names)
-
-    def test_newline_frame_round_trip(self):
-        stream = io.StringIO()
-        payload = {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
-        stream.write(json.dumps(payload) + "\n")
-        stream.seek(0)
-        line = stream.readline()
-        self.assertTrue(line.endswith("\n"))
-        self.assertNotIn("Content-Length", line)
-        self.assertEqual(payload, json.loads(line))
-
-    async def test_notification_has_no_response(self):
-        await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        await self._send({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        initialize = await self._recv()
-        self.assertEqual(1, initialize["id"])
-
-    async def test_unknown_method_is_request_error(self):
-        await self._send({"jsonrpc": "2.0", "id": 9, "method": "nope"})
-        response = await self._recv()
-        self.assertEqual(-32601, response["error"]["code"])
-        self.assertNotIn("result", response)
-
-    async def test_tool_without_leap_fails_at_once(self):
-        await self._send(
+    def test_write_tools_are_the_mutating_names(self):
+        self.assertEqual(
             {
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": {"name": "inventory.get_ui_state", "arguments": {}},
-            }
+                "inventory.open_panel",
+                "inventory.expand_folder",
+                "inventory.collapse_folder",
+                "inventory.set_filter",
+                "inventory.set_tab",
+                "inventory.set_sort",
+                "inventory.select",
+                "inventory.add_to_selection",
+                "inventory.remove_from_selection",
+                "inventory.open_menu",
+                "inventory.invoke_context_action",
+                "inventory.close_menu",
+                "inventory.continue_action",
+                "inventory.rename",
+                "inventory.create_folder",
+                "inventory.delete",
+                "inventory.copy",
+                "inventory.cut",
+                "inventory.paste",
+                "inventory.paste_link",
+                "inventory.protect",
+                "inventory.unprotect",
+                "session.login",
+                "session.quit",
+                "session.continue_quit",
+                "session.set_autorespond",
+                "session.set_unavailable",
+                "session.set_autorespond_reply",
+                "session.set_unavailable_reply",
+                "session.set_rlv_saved",
+                "inventory.set_link_replace_source",
+                "inventory.set_link_replace_target",
+                "inventory.set_link_replace_delete_only",
+                "inventory.refresh_link_replace",
+                "inventory.start_link_replace",
+                "inventory.stop_link_replace",
+                "notification.respond",
+            },
+            WRITE_TOOLS,
         )
-        response = await self._recv()
-        self.assertTrue(response["result"]["isError"])
-        self.assertIn("LEAP is unavailable", response["result"]["content"][0]["text"])
 
-    async def test_tool_returns_viewer_reply(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 4,
-                "method": "tools/call",
-                "params": {"name": "inventory.get_ui_state", "arguments": {"max_rows": 10}},
-            }
-        )
-        command = await viewer.reply_next({"result": "completed", "rows": []})
-        self.assertEqual("LLInventory", command["pump"])
-        self.assertEqual("getUIState", command["data"]["op"])
-        response = await self._recv()
-        self.assertEqual("completed", response["result"]["structuredContent"]["result"])
+    def test_construct_does_not_start_mcp_or_leap(self):
+        server = InventoryMCPServer("127.0.0.1", 9063)
+        self.assertIsNone(server.mcp_server)
+        self.assertIsNone(server.bound_port)
+        self.assertEqual(False, server.listening.is_set())
 
-    async def test_viewer_relaunch(self):
-        viewer = await self._connect_viewer()
-        await viewer.close()
-        for _ in range(50):
-            if self.server._leap_client is None:
-                break
-            await asyncio.sleep(0.02)
-        self.assertIsNone(self.server._leap_client)
-        self.viewer = None
-
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 5,
-                "method": "tools/call",
-                "params": {"name": "session.login_state", "arguments": {}},
-            }
-        )
-        command = await viewer.reply_next({"str": "STATE_LOGIN_WAIT", "enum": 4})
-        self.assertEqual("getStartupState", command["data"]["op"])
-        response = await self._recv()
-        self.assertEqual("STATE_LOGIN_WAIT", response["result"]["structuredContent"]["str"])
-
-    async def test_mcp_replace_drops_second_client(self):
-        first = await self._connect_viewer()
-        second = FakeViewer("127.0.0.1", self.server.bound_port)
-        await second.connect()
-        await asyncio.sleep(0.05)
-        self.assertTrue(second.reader.at_eof() or second.writer.is_closing())
-        await second.close()
-
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 6,
-                "method": "tools/call",
-                "params": {"name": "inventory.open_panel", "arguments": {}},
-            }
-        )
-        command = await first.reply_next({"result": "completed"})
-        self.assertEqual("openPanel", command["data"]["op"])
-        response = await self._recv()
-        self.assertEqual("completed", response["result"]["structuredContent"]["result"])
-
-    async def test_stdin_eof_during_call(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 7,
-                "method": "tools/call",
-                "params": {"name": "inventory.delete", "arguments": {}},
-            }
-        )
-        await asyncio.wait_for(_read_leap(viewer.reader), timeout=2)
-        self.stdin.feed_eof()
-        await asyncio.wait_for(self.task, timeout=2)
-        self.assertTrue(self.task.done())
-
-    async def test_selection_change_before_delete_confirm(self):
-        viewer = await self._connect_viewer()
-        continuation = str(uuid.uuid4())
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 8,
-                "method": "tools/call",
-                "params": {"name": "inventory.delete", "arguments": {}},
-            }
-        )
-        command = await viewer.reply_next(
-            {
-                "result": "awaiting_input",
-                "continuation_id": continuation,
-                "prompt": "Delete selected items?",
-            }
-        )
-        self.assertEqual("deleteSelection", command["data"]["op"])
-        first = await self._recv()
-        self.assertEqual("awaiting_input", first["result"]["structuredContent"]["result"])
-
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 9,
-                "method": "tools/call",
-                "params": {
-                    "name": "inventory.continue_action",
-                    "arguments": {"continuation_id": continuation, "arguments": {"ok": True}},
-                },
-            }
-        )
-        command = await viewer.reply_next({"result": "stale"})
-        self.assertEqual("continueAction", command["data"]["op"])
-        second = await self._recv()
-        self.assertEqual("stale", second["result"]["structuredContent"]["result"])
-        self.assertIn("inventory.delete", WRITE_TOOLS)
-
-    async def test_stdin_stays_readable_during_call(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 10,
-                "method": "tools/call",
-                "params": {"name": "inventory.get_ui_state", "arguments": {}},
-            }
-        )
-        await asyncio.sleep(0.05)
-        await self._send({"jsonrpc": "2.0", "id": 11, "method": "tools/list"})
-        tools = await self._recv()
-        self.assertEqual(11, tools["id"])
-        await viewer.reply_next({"result": "completed"})
-        state = await self._recv()
-        self.assertEqual(10, state["id"])
-
-    async def test_ping(self):
-        await self._send({"jsonrpc": "2.0", "id": 12, "method": "ping"})
-        response = await self._recv()
-        self.assertEqual(12, response["id"])
-        self.assertEqual({}, response["result"])
-
-    async def test_dropped_tool_is_unknown(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 13,
-                "method": "tools/call",
-                "params": {"name": "inventory.enter_single_folder", "arguments": {}},
-            }
-        )
-        response = await self._recv()
-        self.assertEqual(-32602, response["error"]["code"])
-        self.assertIn("Unknown tool", response["error"]["message"])
-        with self.assertRaises(asyncio.TimeoutError):
-            await asyncio.wait_for(_read_leap(viewer.reader), timeout=0.3)
-
-    async def test_viewer_results_stay_distinct(self):
-        viewer = await self._connect_viewer()
-        statuses = [
+    def test_map_viewer_reply_keeps_each_result_word(self):
+        for status in (
             "completed",
             "completed_partial",
             "incomplete",
@@ -367,455 +469,302 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
             "awaiting_input",
             "unsupported",
             "stale",
-        ]
-        for index, status in enumerate(statuses, start=20):
-            await self._send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": index,
-                    "method": "tools/call",
-                    "params": {"name": "inventory.get_ui_state", "arguments": {}},
-                }
-            )
-            await viewer.reply_next({"result": status})
-            response = await self._recv()
-            content = response["result"]["structuredContent"]
-            self.assertEqual(status, content["result"])
-            self.assertFalse(response["result"].get("isError"))
+        ):
+            mapped = map_viewer_reply({"result": status})
+            self.assertEqual(status, mapped["result"])
+
+    def test_map_viewer_reply_adds_inspect_messages(self):
+        paste = map_viewer_reply({"result": "completed_partial", "folder_id": "a"})
+        self.assertEqual(PASTE_PARTIAL_MESSAGE, paste["message"])
+        rename = map_viewer_reply({"result": "completed_partial", "next_step": "rename"})
+        self.assertEqual({"result": "completed_partial", "next_step": "rename"}, rename)
+        incomplete = map_viewer_reply({"result": "incomplete", "items": []})
+        self.assertEqual(INCOMPLETE_LIST_MESSAGE, incomplete["message"])
+
+    async def test_each_tool_calls_one_wrapper(self):
+        cases = _tool_cases()
+        self.assertEqual(TOOL_NAMES, [case[0] for case in cases])
+        for name, args, owner, method, call_args, call_kwargs in cases:
+            with self.subTest(name=name):
+                server = _ready_server()
+                reply = {"result": "completed", "tool": name}
+                getattr(getattr(server, owner), method).return_value = reply
+                result = await server.invoke_tool(name, args)
+                self.assertEqual(reply, result.structured_content)
+                self.assertEqual(False, result.is_error)
+                getattr(getattr(server, owner), method).assert_awaited_once_with(*call_args, **call_kwargs)
+
+    async def test_unknown_tool_raises_invalid_params(self):
+        server = _ready_server()
+        with self.assertRaises(MCPError) as raised:
+            await server.invoke_tool("inventory.enter_single_folder", {})
+        self.assertEqual(-32602, raised.exception.code)
+        self.assertEqual("Unknown tool: inventory.enter_single_folder", raised.exception.message)
+        server._inventory.get_ui_state.assert_not_called()
+
+    async def test_tool_without_leap_fails_at_once(self):
+        server = InventoryMCPServer("127.0.0.1", 9063)
+        result = await server.invoke_tool("inventory.get_ui_state", {})
+        self.assertEqual(True, result.is_error)
+        self.assertEqual("LEAP is unavailable", result.content[0].text)
 
     async def test_paste_partial_includes_inspect_message(self):
-        viewer = await self._connect_viewer()
-        folder_id = str(uuid.uuid4())
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 30,
-                "method": "tools/call",
-                "params": {"name": "inventory.paste", "arguments": {"folder_id": folder_id}},
-            }
-        )
-        command = await viewer.reply_next({"result": "completed_partial", "folder_id": folder_id})
-        self.assertEqual("pasteInto", command["data"]["op"])
-        response = await self._recv()
-        content = response["result"]["structuredContent"]
-        self.assertEqual("completed_partial", content["result"])
-        self.assertEqual(PASTE_PARTIAL_MESSAGE, content["message"])
+        server = _ready_server()
+        server._inventory.paste_into.return_value = {
+            "result": "completed_partial",
+            "folder_id": FOLDER_ID,
+        }
+        result = await server.invoke_tool("inventory.paste", {"folder_id": FOLDER_ID})
+        self.assertEqual("completed_partial", result.structured_content["result"])
+        self.assertEqual(PASTE_PARTIAL_MESSAGE, result.structured_content["message"])
 
     async def test_incomplete_list_includes_load_state_message(self):
-        viewer = await self._connect_viewer()
-        folder_id = str(uuid.uuid4())
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 31,
-                "method": "tools/call",
-                "params": {
-                    "name": "inventory.get_direct_descendants",
-                    "arguments": {"folder_id": folder_id},
-                },
-            }
-        )
-        command = await viewer.reply_next({"result": "incomplete", "categories": [], "items": []})
-        self.assertEqual("getUserDirectDescendants", command["data"]["op"])
-        response = await self._recv()
-        content = response["result"]["structuredContent"]
-        self.assertEqual("incomplete", content["result"])
-        self.assertEqual(INCOMPLETE_LIST_MESSAGE, content["message"])
+        server = _ready_server()
+        server._inventory.get_user_direct_descendants.return_value = {
+            "result": "incomplete",
+            "categories": [],
+            "items": [],
+        }
+        result = await server.invoke_tool("inventory.get_direct_descendants", {"folder_id": FOLDER_ID})
+        self.assertEqual("incomplete", result.structured_content["result"])
+        self.assertEqual(INCOMPLETE_LIST_MESSAGE, result.structured_content["message"])
 
     async def test_write_timeout_is_unknown_and_not_retried(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 32,
-                "method": "tools/call",
-                "params": {"name": "inventory.delete", "arguments": {}},
-            }
-        )
-        first = await asyncio.wait_for(_read_leap(viewer.reader), timeout=2)
-        self.assertEqual("deleteSelection", first["data"]["op"])
-        response = await asyncio.wait_for(self.stdout.lines.get(), timeout=4)
-        self.assertTrue(response["result"]["isError"])
-        self.assertIn("unknown outcome", response["result"]["content"][0]["text"])
-        with self.assertRaises(asyncio.TimeoutError):
-            await asyncio.wait_for(_read_leap(viewer.reader), timeout=0.3)
-
-    async def test_notification_respond_refuses_inventory_prompt(self):
-        viewer = await self._connect_viewer()
-        continuation = str(uuid.uuid4())
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 33,
-                "method": "tools/call",
-                "params": {"name": "inventory.delete", "arguments": {}},
-            }
-        )
-        await viewer.reply_next(
-            {
-                "result": "awaiting_input",
-                "continuation_id": continuation,
-                "prompt": "Delete selected items?",
-            }
-        )
-        first = await self._recv()
-        self.assertEqual("awaiting_input", first["result"]["structuredContent"]["result"])
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 34,
-                "method": "tools/call",
-                "params": {
-                    "name": "notification.respond",
-                    "arguments": {"uuid": continuation, "response": {"ok": True}},
-                },
-            }
-        )
-        refused = await self._recv()
-        content = refused["result"]["structuredContent"]
-        self.assertEqual("rejected", content["result"])
-        self.assertIn("inventory", content["reason"])
-        self.assertEqual(["deleteSelection"], [item["data"]["op"] for item in viewer.commands])
-        with self.assertRaises(asyncio.TimeoutError):
-            await asyncio.wait_for(_read_leap(viewer.reader), timeout=0.3)
-
-    async def test_wait_ready_is_one_viewer_wait(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 35,
-                "method": "tools/call",
-                "params": {"name": "session.wait_ready", "arguments": {"timeout_seconds": 5}},
-            }
-        )
-        command = await viewer.reply_next({"result": "completed", "state": "STATE_STARTED"})
-        self.assertEqual("waitReady", command["data"]["op"])
-        self.assertEqual(5, command["data"]["timeout_seconds"])
-        response = await self._recv()
-        self.assertEqual("STATE_STARTED", response["result"]["structuredContent"]["state"])
-        self.assertEqual(1, len(viewer.commands))
-
-    async def test_login_commits_live_button(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 36,
-                "method": "tools/call",
-                "params": {"name": "session.login", "arguments": {}},
-            }
-        )
-        command = await viewer.reply_next({"result": "completed"})
-        self.assertEqual("LLPanelLogin", command["pump"])
-        self.assertEqual("commitLogin", command["data"]["op"])
-        response = await self._recv()
-        self.assertEqual("completed", response["result"]["structuredContent"]["result"])
-
-    async def test_probe_does_not_take_leap_slot(self):
-        probe_reader, probe_writer = await asyncio.open_connection("127.0.0.1", self.server.bound_port)
-        probe_writer.write(b"GET / HTTP/1.0\r\n\r\n")
-        await probe_writer.drain()
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 40,
-                "method": "tools/call",
-                "params": {"name": "inventory.open_panel", "arguments": {}},
-            }
-        )
-        command = await viewer.reply_next({"result": "completed"})
-        self.assertEqual("openPanel", command["data"]["op"])
-        response = await self._recv()
-        self.assertEqual("completed", response["result"]["structuredContent"]["result"])
-        probe_writer.close()
-        try:
-            await probe_writer.wait_closed()
-        except Exception:
-            pass
-        self.assertIsNotNone(probe_reader)
-
-    async def test_oversized_line_does_not_stop_server(self):
-        oversized = b"{" + (b"a" * (MCP_FRAME_LIMIT + 8)) + b"}\n"
-        self.stdin.feed_data(oversized)
-        error = await self._recv()
-        self.assertEqual(-32700, error["error"]["code"])
-        await self._send({"jsonrpc": "2.0", "id": 41, "method": "ping"})
-        response = await self._recv()
-        self.assertEqual(41, response["id"])
-
-    async def test_malformed_cancel_does_not_stop_server(self):
-        await self._send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": "bad"})
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "method": "notifications/cancelled",
-                "params": {"requestId": []},
-            }
-        )
-        await self._send({"jsonrpc": "2.0", "id": 42, "method": "ping"})
-        response = await self._recv()
-        self.assertEqual(42, response["id"])
-
-    async def test_late_cancel_does_not_block_reused_id(self):
-        await self._send({"jsonrpc": "2.0", "id": 5, "method": "ping"})
-        first = await self._recv()
-        self.assertEqual(5, first["id"])
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "method": "notifications/cancelled",
-                "params": {"requestId": 5},
-            }
-        )
-        await self._send({"jsonrpc": "2.0", "id": 5, "method": "ping"})
-        second = await self._recv()
-        self.assertEqual(5, second["id"])
-        self.assertEqual({}, second["result"])
+        server = _ready_server()
+        server._inventory.delete_selection.side_effect = asyncio.TimeoutError
+        result = await server.invoke_tool("inventory.delete", {})
+        self.assertEqual(True, result.is_error)
+        self.assertEqual("unknown outcome", result.content[0].text)
+        self.assertEqual(1, server._inventory.delete_selection.await_count)
 
     async def test_read_timeout_has_message(self):
-        viewer = await self._connect_viewer()
-        self.server._leap_timeout = 0.2
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 52,
-                "method": "tools/call",
-                "params": {"name": "inventory.get_root", "arguments": {}},
-            }
-        )
-        await asyncio.wait_for(_read_leap(viewer.reader), timeout=2)
-        response = await asyncio.wait_for(self.stdout.lines.get(), timeout=2)
-        self.assertTrue(response["result"]["isError"])
-        self.assertEqual("LEAP request timed out", response["result"]["content"][0]["text"])
+        server = _ready_server()
+        server._inventory.get_root.side_effect = asyncio.TimeoutError
+        result = await server.invoke_tool("inventory.get_root", {})
+        self.assertEqual(True, result.is_error)
+        self.assertEqual("LEAP request timed out", result.content[0].text)
+        self.assertEqual(1, server._inventory.get_root.await_count)
 
-    async def test_cancel_before_start_skips_write(self):
-        viewer = await self._connect_viewer()
-        request = {
-            "jsonrpc": "2.0",
-            "id": 43,
-            "method": "tools/call",
-            "params": {"name": "inventory.delete", "arguments": {}},
-        }
-        cancel = {
-            "jsonrpc": "2.0",
-            "method": "notifications/cancelled",
-            "params": {"requestId": 43},
-        }
-        self.stdin.feed_data((json.dumps(request) + "\n" + json.dumps(cancel) + "\n").encode("utf-8"))
-        await asyncio.sleep(0.05)
-        with self.assertRaises(asyncio.TimeoutError):
-            await asyncio.wait_for(_read_leap(viewer.reader), timeout=0.3)
-        await self._send({"jsonrpc": "2.0", "id": 44, "method": "ping"})
-        response = await self._recv()
-        self.assertEqual(44, response["id"])
+    async def test_read_disconnect_is_leap_unavailable(self):
+        server = _ready_server()
+        started = asyncio.Event()
+        reply = asyncio.get_running_loop().create_future()
+
+        async def hang(*_args, **_kwargs):
+            started.set()
+            return await reply
+
+        server._inventory.get_root.side_effect = hang
+        task = asyncio.create_task(server.invoke_tool("inventory.get_root", {}))
+        await started.wait()
+        reply.cancel()
+        result = await task
+        self.assertEqual(True, result.is_error)
+        self.assertEqual("LEAP is unavailable", result.content[0].text)
+
+    async def test_write_disconnect_is_unknown(self):
+        server = _ready_server()
+        started = asyncio.Event()
+        reply = asyncio.get_running_loop().create_future()
+
+        async def hang(*_args, **_kwargs):
+            started.set()
+            return await reply
+
+        server._inventory.delete_selection.side_effect = hang
+        task = asyncio.create_task(server.invoke_tool("inventory.delete", {}))
+        await started.wait()
+        reply.cancel()
+        result = await task
+        self.assertEqual(True, result.is_error)
+        self.assertEqual("unknown outcome", result.content[0].text)
+
+    async def test_cancel_during_read_raises(self):
+        server = _ready_server()
+        started = asyncio.Event()
+
+        async def hang(*_args, **_kwargs):
+            started.set()
+            await asyncio.get_running_loop().create_future()
+
+        server._inventory.get_root.side_effect = hang
+        task = asyncio.create_task(server.invoke_tool("inventory.get_root", {}))
+        await started.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+    async def test_cancel_after_write_raises(self):
+        server = _ready_server()
+        started = asyncio.Event()
+
+        async def hang(*_args, **_kwargs):
+            started.set()
+            await asyncio.get_running_loop().create_future()
+
+        server._inventory.delete_selection.side_effect = hang
+        task = asyncio.create_task(server.invoke_tool("inventory.delete", {}))
+        await started.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
 
     async def test_viewer_error_sets_is_error(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 45,
-                "method": "tools/call",
-                "params": {"name": "inventory.get_ui_state", "arguments": {}},
-            }
-        )
-        await viewer.reply_next({"error": "unavailable"})
-        response = await self._recv()
-        self.assertTrue(response["result"]["isError"])
-        self.assertEqual("unavailable", response["result"]["structuredContent"]["error"])
+        server = _ready_server()
+        server._inventory.get_ui_state.return_value = {"error": "unavailable"}
+        result = await server.invoke_tool("inventory.get_ui_state", {})
+        self.assertEqual(True, result.is_error)
+        self.assertEqual("unavailable", result.structured_content["error"])
 
-    async def test_array_or_object_id_is_invalid_request(self):
-        await self._send({"jsonrpc": "2.0", "id": [], "method": "ping"})
-        array_reply = await self._recv()
-        self.assertIsNone(array_reply["id"])
-        self.assertEqual(-32600, array_reply["error"]["code"])
-        await self._send({"jsonrpc": "2.0", "id": {"n": 1}, "method": "ping"})
-        object_reply = await self._recv()
-        self.assertIsNone(object_reply["id"])
-        self.assertEqual(-32600, object_reply["error"]["code"])
-        await self._send({"jsonrpc": "2.0", "id": 48, "method": "ping"})
-        response = await self._recv()
-        self.assertEqual(48, response["id"])
+    async def test_notification_respond_refuses_inventory_prompt(self):
+        server = _ready_server()
+        server._inventory.delete_selection.return_value = {
+            "result": "awaiting_input",
+            "continuation_id": CONTINUATION_ID,
+            "prompt": "Delete selected items?",
+        }
+        first = await server.invoke_tool("inventory.delete", {})
+        self.assertEqual("awaiting_input", first.structured_content["result"])
+        refused = await server.invoke_tool(
+            "notification.respond",
+            {"uuid": CONTINUATION_ID, "response": {"ok": True}},
+        )
+        self.assertEqual("rejected", refused.structured_content["result"])
+        self.assertEqual("prompt owned by inventory", refused.structured_content["reason"])
+        server._notifications.respond_with_reply.assert_not_called()
 
     async def test_owned_prompt_matches_uuid_without_hyphens(self):
-        viewer = await self._connect_viewer()
-        continuation = str(uuid.uuid4())
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 46,
-                "method": "tools/call",
-                "params": {"name": "inventory.delete", "arguments": {}},
-            }
+        server = _ready_server()
+        server._inventory.delete_selection.return_value = {
+            "result": "awaiting_input",
+            "continuation_id": CONTINUATION_ID,
+            "prompt": "Delete selected items?",
+        }
+        await server.invoke_tool("inventory.delete", {})
+        refused = await server.invoke_tool(
+            "notification.respond",
+            {"uuid": CONTINUATION_ID.replace("-", ""), "response": {"ok": True}},
         )
-        await viewer.reply_next(
-            {
-                "result": "awaiting_input",
-                "continuation_id": continuation,
-                "prompt": "Delete selected items?",
-            }
-        )
-        first = await self._recv()
-        self.assertEqual("awaiting_input", first["result"]["structuredContent"]["result"])
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 47,
-                "method": "tools/call",
-                "params": {
-                    "name": "notification.respond",
-                    "arguments": {"uuid": continuation.replace("-", ""), "response": {"ok": True}},
-                },
-            }
-        )
-        refused = await self._recv()
-        content = refused["result"]["structuredContent"]
-        self.assertEqual("rejected", content["result"])
-        self.assertIn("inventory", content["reason"])
+        self.assertEqual("rejected", refused.structured_content["result"])
+        self.assertEqual("prompt owned by inventory", refused.structured_content["reason"])
 
     async def test_continue_clears_owned_prompt(self):
-        viewer = await self._connect_viewer()
-        continuation = str(uuid.uuid4())
-        notification = str(uuid.uuid4())
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 49,
-                "method": "tools/call",
-                "params": {"name": "inventory.delete", "arguments": {}},
-            }
+        server = _ready_server()
+        server._inventory.delete_selection.return_value = {
+            "result": "awaiting_input",
+            "continuation_id": CONTINUATION_ID,
+            "notification_uuid": NOTIFY_ID,
+            "prompt": "Delete selected items?",
+        }
+        first = await server.invoke_tool("inventory.delete", {})
+        self.assertEqual("awaiting_input", first.structured_content["result"])
+        server._inventory.continue_action.return_value = {"result": "completed"}
+        second = await server.invoke_tool(
+            "inventory.continue_action",
+            {"continuation_id": CONTINUATION_ID, "arguments": {"accept": True}},
         )
-        await viewer.reply_next(
-            {
-                "result": "awaiting_input",
-                "continuation_id": continuation,
-                "notification_uuid": notification,
-                "prompt": "Delete selected items?",
-            }
+        self.assertEqual("completed", second.structured_content["result"])
+        server._notifications.respond_with_reply.return_value = {
+            "result": "stale",
+            "reason": "notification is not open",
+        }
+        third = await server.invoke_tool(
+            "notification.respond",
+            {"uuid": NOTIFY_ID, "response": {"Yes": True}},
         )
-        first = await self._recv()
-        self.assertEqual("awaiting_input", first["result"]["structuredContent"]["result"])
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 50,
-                "method": "tools/call",
-                "params": {
-                    "name": "inventory.continue_action",
-                    "arguments": {
-                        "continuation_id": continuation,
-                        "arguments": {"accept": True},
-                    },
-                },
-            }
-        )
-        await viewer.reply_next({"result": "completed"})
-        second = await self._recv()
-        self.assertEqual("completed", second["result"]["structuredContent"]["result"])
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 51,
-                "method": "tools/call",
-                "params": {
-                    "name": "notification.respond",
-                    "arguments": {"uuid": notification, "response": {"Yes": True}},
-                },
-            }
-        )
-        await viewer.reply_next({"result": "stale", "reason": "notification is not open"})
-        third = await self._recv()
-        self.assertEqual("stale", third["result"]["structuredContent"]["result"])
+        self.assertEqual("stale", third.structured_content["result"])
 
-    async def test_missing_method_is_invalid_request(self):
-        await self._send({"jsonrpc": "2.0", "id": 53})
-        response = await self._recv()
-        self.assertIsNone(response["id"])
-        self.assertEqual(-32600, response["error"]["code"])
+    async def test_notification_respond_refuses_quit_prompt(self):
+        server = _ready_server()
+        server._app.user_quit.return_value = {
+            "result": "awaiting_input",
+            "continuation_id": CONTINUATION_ID,
+            "prompt": "Quit?",
+        }
+        first = await server.invoke_tool("session.quit", {})
+        self.assertEqual("awaiting_input", first.structured_content["result"])
+        refused = await server.invoke_tool(
+            "notification.respond",
+            {"uuid": CONTINUATION_ID, "response": {"Quit": True}},
+        )
+        self.assertEqual("rejected", refused.structured_content["result"])
+        self.assertEqual("prompt owned by quit", refused.structured_content["reason"])
+        server._notifications.respond_with_reply.assert_not_called()
 
-    async def test_boolean_cancel_does_not_cancel_integer_id(self):
-        viewer = await self._connect_viewer()
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {"name": "inventory.delete", "arguments": {}},
-            }
+    async def test_continue_quit_mismatch_keeps_owned_prompt(self):
+        server = _ready_server()
+        server._app.user_quit.return_value = {
+            "result": "awaiting_input",
+            "continuation_id": CONTINUATION_ID,
+        }
+        await server.invoke_tool("session.quit", {})
+        server._app.continue_quit.return_value = {
+            "result": "rejected",
+            "reason": "continuation does not match",
+        }
+        mismatch = await server.invoke_tool(
+            "session.continue_quit",
+            {"continuation_id": "66666666-6666-6666-6666-666666666666"},
         )
-        command = await asyncio.wait_for(_read_leap(viewer.reader), timeout=2)
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "method": "notifications/cancelled",
-                "params": {"requestId": True},
-            }
+        self.assertEqual("rejected", mismatch.structured_content["result"])
+        refused = await server.invoke_tool(
+            "notification.respond",
+            {"uuid": CONTINUATION_ID, "response": {"Quit": True}},
         )
-        await asyncio.sleep(0.05)
-        self.assertTrue(self.stdout.lines.empty())
-        viewer.writer.write(
-            _leap_frame("reply_pump", {"result": "completed", "reqid": command["data"]["reqid"]})
-        )
-        await viewer.writer.drain()
-        response = await self._recv()
-        self.assertEqual(1, response["id"])
-        self.assertEqual("completed", response["result"]["structuredContent"]["result"])
+        self.assertEqual("prompt owned by quit", refused.structured_content["reason"])
 
-    async def test_mismatch_continue_keeps_owned_prompt(self):
-        viewer = await self._connect_viewer()
-        continuation = str(uuid.uuid4())
-        notification = str(uuid.uuid4())
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 54,
-                "method": "tools/call",
-                "params": {"name": "inventory.delete", "arguments": {}},
-            }
+    async def test_wait_ready_rejects_bad_timeout(self):
+        server = _ready_server()
+        result = await server.invoke_tool("session.wait_ready", {"timeout_seconds": 0})
+        self.assertEqual(True, result.is_error)
+        self.assertEqual(
+            "timeout_seconds must be greater than 0 and at most 300",
+            result.content[0].text,
         )
-        await viewer.reply_next(
-            {
-                "result": "awaiting_input",
-                "continuation_id": continuation,
-                "notification_uuid": notification,
-                "prompt": "Delete selected items?",
-            }
-        )
-        first = await self._recv()
-        self.assertEqual("awaiting_input", first["result"]["structuredContent"]["result"])
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 55,
-                "method": "tools/call",
-                "params": {
-                    "name": "inventory.continue_action",
-                    "arguments": {
-                        "continuation_id": str(uuid.uuid4()),
-                        "arguments": {"accept": True},
-                    },
-                },
-            }
-        )
-        await viewer.reply_next({"result": "stale", "reason": "continuation does not match"})
-        second = await self._recv()
-        self.assertEqual("stale", second["result"]["structuredContent"]["result"])
-        await self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 56,
-                "method": "tools/call",
-                "params": {
-                    "name": "notification.respond",
-                    "arguments": {"uuid": notification, "response": {"Yes": True}},
-                },
-            }
-        )
-        refused = await self._recv()
-        content = refused["result"]["structuredContent"]
-        self.assertEqual("rejected", content["result"])
-        self.assertIn("inventory", content["reason"])
-        with self.assertRaises(asyncio.TimeoutError):
-            await asyncio.wait_for(_read_leap(viewer.reader), timeout=0.3)
+        server._startup.wait_ready.assert_not_called()
+
+    def _writer(self):
+        writer = Mock()
+        writer.close = Mock()
+        writer.wait_closed = AsyncMock()
+        return writer
+
+    async def test_second_leap_client_is_dropped(self):
+        server = InventoryMCPServer("127.0.0.1", 9063)
+        server._slot_held = True
+        writer = self._writer()
+        with patch("outleap.inventory_mcp.LEAPClient") as leap_client:
+            await server._accept_leap(Mock(), writer)
+        leap_client.assert_not_called()
+        writer.close.assert_called_once_with()
+        writer.wait_closed.assert_awaited_once_with()
+        self.assertEqual(True, server._slot_held)
+        self.assertIsNone(server._leap_client)
+
+    async def test_failed_handshake_leaves_slot_free(self):
+        server = InventoryMCPServer("127.0.0.1", 9063)
+        writer = self._writer()
+        client = Mock()
+        client.connect = AsyncMock(side_effect=RuntimeError("bad welcome"))
+        with patch("outleap.inventory_mcp.LEAPClient", return_value=client):
+            await server._accept_leap(Mock(), writer)
+        client.disconnect.assert_called_once_with()
+        writer.close.assert_called_once_with()
+        self.assertEqual(False, server._slot_held)
+        self.assertIsNone(server._leap_client)
+
+    async def test_handshake_installs_one_session(self):
+        server = InventoryMCPServer("127.0.0.1", 9063)
+        writer = self._writer()
+        client = Mock()
+        client.connected = True
+        client.connect = AsyncMock()
+        client.shutdown_event = asyncio.Event()
+        with patch("outleap.inventory_mcp.LEAPClient", return_value=client):
+            await server._accept_leap(Mock(), writer)
+        self.assertEqual(True, server._slot_held)
+        self.assertIs(client, server._leap_client)
+        client.shutdown_event.set()
+        await server._session_watch
+        self.assertEqual(False, server._slot_held)
+        self.assertIsNone(server._leap_client)

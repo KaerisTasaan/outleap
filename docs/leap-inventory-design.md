@@ -143,7 +143,7 @@ Quit confirm uses `session.continue_quit`. Inventory confirms use `inventory.con
 | `unsupported` | The menu item exists. This change has no completion path for it yet, or the item is out of user Inventory scope. |
 | `stale` | The bound selection, tab, menu, or prompt no longer matches. |
 
-If a write was sent and no definitive reply arrives, MCP reports that the outcome is unknown. MCP does not retry that write.
+If a write times out, or LEAP disconnects after the write is sent, MCP reports that the outcome is unknown. If the client cancels after the write is sent, MCP sends no reply. MCP does not retry that write.
 
 MCP returns the viewer result and the inspect message. Use `completed_partial` only when the viewer observed a write that may be partial. The message is: Paste complete but may be partial, inspect results to check outcome. For a list or menu read while load is unfinished, the message is: List may be incomplete, inspect load state.
 

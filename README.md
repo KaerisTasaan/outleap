@@ -24,7 +24,7 @@ This `fork` branch adds typed inventory LEAP wrappers and the stdio MCP server `
 
 ## Inventory MCP
 
-`firestorm-inventory-mcp` speaks newline-delimited UTF-8 JSON-RPC on stdio. Each message is one JSON object and one newline. A request `id` must be a string or an integer. Any other `id` type returns Invalid Request with `id` null. A request whose `method` is missing or is not a string returns Invalid Request with `id` null. An unknown tool name returns JSON-RPC error `-32602`. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process.
+`firestorm-inventory-mcp` uses official Python `mcp` `v2.4.x` (`mcp.server.lowlevel.Server` and `mcp.server.stdio.stdio_server`). Install this package with `pip install -e .` on Python 3.11 or newer. An unknown tool name returns JSON-RPC error `-32602`. The process does not speak HTTP. Supergateway owns HTTP and talks stdio to this process. The single-slot TCP `127.0.0.1:9063` LEAP listener starts in the MCP server lifespan.
 
 Start order:
 
@@ -42,7 +42,7 @@ Lifetime:
 - One Firestorm run and one MCP listen form one LEAP session.
 - If the viewer shows the logged-out alert and a tool returns `LEAP is unavailable`, MCP cannot quit that viewer. Focus that Firestorm window and press Alt+F4. Then start Firestorm. Enter on that alert presses View IM & Chat.
 
-Each MCP tool calls one Outleap wrapper and returns the viewer reply. `tools/list` is the description of that reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership. A late cancel for a finished request does not block a later request with the same id. A cancel whose `requestId` is a boolean is ignored. A read timeout returns `LEAP request timed out`. A write timeout, or a cancel after the write is sent, returns `unknown outcome`. Do not retry that write. Close MCP while Firestorm stays connected, and MCP drops the LEAP session before it exits.
+Each MCP tool calls one Outleap wrapper and returns the viewer reply. `tools/list` is the description of that reply. `session.login` commits the live Log In button. `session.wait_ready` waits until `StartupState` is `STATE_STARTED`. After `inventory.continue_action` or `session.continue_quit` finishes the bound prompt, MCP drops that prompt ownership. A mismatch that keeps the prompt open keeps the ownership. A late cancel for a finished request does not block a later request with the same id. A cancel whose `requestId` is a boolean is ignored. A read timeout returns `LEAP request timed out`. A write timeout returns `unknown outcome`. A cancel after the write is sent sends no MCP reply. Do not retry that write. Close MCP while Firestorm stays connected, and MCP drops the LEAP session before it exits.
 
 A menu reply includes `actions`. Each action has `enabled`. Read that flag. Invoke an action only when it is enabled. A disabled action returns `rejected` and the same list. The menu opens once. That rejected reply did not commit the write. Read the menu again. Send the command again only when the item is enabled. A `not ready` rejection also did not commit the write. The caller may send that command again after the row is ready. Do not retry a write whose outcome is unknown. `awaiting_input` includes `continuation_id`. Answer an inventory prompt with `inventory.continue_action`. On that call, an answer that selects no button returns `rejected` and keeps that continuation. Answer a quit prompt with `session.continue_quit`. Omit arguments, or send no button, and the viewer answers Quit. A named quit answer that selects no button returns `rejected` and keeps that continuation. On other inventory writes, an answer that selects no button returns `awaiting_input` and leaves the prompt open.
 
@@ -110,7 +110,7 @@ See <https://bitbucket.org/lindenlab/leap/src/main/> for more details on LEAP.
 
 ## Installing
 
-`pip install outleap`, or `pip install -e .` to install from source.
+`pip install outleap`, or `pip install -e .` to install from source. This package needs Python 3.11 or newer.
 
 If you want to use the LEAP REPL or UI inspector, do `pip install outleap[tools]`, or `pip install -e .[tools]`.
 
