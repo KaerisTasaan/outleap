@@ -181,7 +181,7 @@ A folder opened with Open in new window is a typed inventory instance. LEAP does
 
 - one folder: `isCategoryComplete`, server descendent count, viewer descendent count, fetch failed or in progress
 - one item: record present or still loading
-- user inventory: `inventoryFetchStarted`, `inventoryFetchInProgress`, `inventoryFetchCompleted`
+- user inventory: `inventoryFetchStarted`, `inventoryFetchInProgress`, `inventoryFetchCompleted`, and the fields in [inventory-load-state.md](inventory-load-state.md)
 - filter and layout: whether the active tree has finished applying the current filter
 
 `isEverythingFetched` is not the user-Inventory answer. That flag waits for both user inventory and Library recursive fetch.
