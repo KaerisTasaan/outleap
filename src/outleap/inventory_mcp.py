@@ -261,6 +261,10 @@ TOOLS = {
     "inventory.get_load_state": {
         "description": (
             "Report folder completeness, item readiness, and user-inventory fetch progress."
+            " user_inventory includes inventory_fetch_completed, loaded_item_count,"
+            " loaded_folder_count, folder_fetch_active, queued_folder_fetch_count,"
+            " in_flight_fetch_count, and unknown_version_folder_count."
+            " inventory_fetch_completed is true only when user Inventory is complete."
             " An unfinished folder or a loading item returns incomplete."
             + USER_ID
             + READ_TIMEOUT
