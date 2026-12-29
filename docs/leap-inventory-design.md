@@ -181,8 +181,12 @@ A folder opened with Open in new window is a typed inventory instance. LEAP does
 
 - one folder: `isCategoryComplete`, server descendent count, viewer descendent count, fetch failed or in progress
 - one item: record present or still loading
-- user inventory: `inventoryFetchStarted`, `inventoryFetchInProgress`, `inventoryFetchCompleted`
+- user inventory: `inventoryFetchStarted`, `inventoryFetchInProgress`, `inventoryFetchCompleted`, loaded item count, loaded folder count, folder fetch active, queued folder fetch count, in-flight fetch count, and unknown-version folder count
 - filter and layout: whether the active tree has finished applying the current filter
+
+Original `inventory.get_load_state` returns the viewer `getLoadState` reply. That original reply reports `inventory_fetch_started`, `inventory_fetch_in_progress`, and `inventory_fetch_completed`. Original `inventory_fetch_completed` can be true while user Inventory folders remain unloaded. A caller cannot see loaded counts or whether a folder fetch is active.
+
+`inventory.get_load_state` keeps its current inputs and returns the viewer reply. A call with no `folder_id` and no `item_id` stays a read. The reply includes every `user_inventory` field that `getLoadState` returns. `inventory_fetch_completed` is true only when user Inventory is complete.
 
 `isEverythingFetched` is not the user-Inventory answer. That flag waits for both user inventory and Library recursive fetch.
 
@@ -204,7 +208,7 @@ LEAP calls these existing paths and uses their rules.
 | Tabs | Public `LLTabContainer::selectTabByName` on `inventory filter tabs`. |
 | Show a hidden tab | Commit the real gear item that shows Recent, Worn, or Favorites. Those items sit in `tabs_and_views_menu`. |
 | Folder load | `LLInventoryModel::isCategoryComplete`, descendent counts, and the native folder fetch. |
-| User inventory load | `inventoryFetchStarted`, `inventoryFetchInProgress`, `inventoryFetchCompleted`. |
+| User inventory load | `inventoryFetchStarted`, `inventoryFetchInProgress`, `inventoryFetchCompleted`, loaded item count, loaded folder count, folder fetch active, queued folder fetch count, in-flight fetch count, and unknown-version folder count. |
 | Sort | Open the real gear menu, open `sorting_menu` if needed, and commit the matching sort item. `sort_by_name` and `sort_by_recent` sit in that submenu. Read current flags first. Call a flag item only when the value must change, because those two flag items toggle. Reopen the real submenu after a leaf commit. |
 | Default list tree | Public `onViewModeClick` only when `isSingleFolderMode` is true. |
 | Expand | `LLFolderViewFolder::setOpen` |
