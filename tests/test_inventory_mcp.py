@@ -482,7 +482,6 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         for name in (
             "inventory.get_root",
             "session.wait_ready",
-            "session.login",
             "session.get_rlv_live",
             "session.set_autorespond",
         ):
@@ -500,6 +499,11 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(name=name):
                 self.assertNotIn("viewer is disconnected", TOOLS[name]["description"])
+
+    def test_login_description_omits_disconnect_reject(self):
+        description = TOOLS["session.login"]["description"]
+        self.assertNotIn("viewer is disconnected", description)
+        self.assertIn("this call gets no reply", description)
 
     def test_map_viewer_reply_adds_inspect_messages(self):
         paste = map_viewer_reply({"result": "completed_partial", "folder_id": "a"})

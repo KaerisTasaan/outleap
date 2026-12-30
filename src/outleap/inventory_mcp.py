@@ -116,6 +116,7 @@ ALLOWED_WHILE_DISCONNECTED = {
     "session.quit",
     "session.continue_quit",
 }
+OMIT_DISCONNECT_REJECT = ALLOWED_WHILE_DISCONNECTED | {"session.login"}
 USER_ID = " A Library UUID or a UUID outside user Inventory returns rejected."
 OPEN_PROMPT = (
     " While an inventory prompt is open, this call returns rejected with that continuation_id."
@@ -673,6 +674,7 @@ TOOLS = {
             " Then call session.wait_ready."
             " A viewer that is not waiting for login returns rejected."
             " After a mid-session logout, that viewer run cannot return to the login panel."
+            " After login, the login panel is closed, so this call gets no reply."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {"type": "object", "properties": {}},
@@ -843,7 +845,7 @@ TOOLS = {
 }
 
 for _name, _details in TOOLS.items():
-    if _name not in ALLOWED_WHILE_DISCONNECTED:
+    if _name not in OMIT_DISCONNECT_REJECT:
         _details["description"] = _details["description"] + DISCONNECTED_REJECT
 
 
