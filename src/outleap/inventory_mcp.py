@@ -104,6 +104,19 @@ WRITE_TIMEOUT = (
     " A cancel after this call is sent sends no reply. Do not retry that call."
 )
 READ_TIMEOUT = " A timeout returns LEAP request timed out."
+DISCONNECTED_REJECT = (
+    " When the viewer is disconnected, this call returns rejected"
+    " with reason viewer is disconnected and disconnected true."
+)
+ALLOWED_WHILE_DISCONNECTED = {
+    "session.login_state",
+    "session.get_rlv_saved",
+    "notification.list",
+    "notification.respond",
+    "session.quit",
+    "session.continue_quit",
+}
+OMIT_DISCONNECT_REJECT = ALLOWED_WHILE_DISCONNECTED | {"session.login"}
 USER_ID = " A Library UUID or a UUID outside user Inventory returns rejected."
 OPEN_PROMPT = (
     " While an inventory prompt is open, this call returns rejected with that continuation_id."
@@ -661,13 +674,15 @@ TOOLS = {
             " Then call session.wait_ready."
             " A viewer that is not waiting for login returns rejected."
             " After a mid-session logout, that viewer run cannot return to the login panel."
+            " After login, the login panel is closed, so this call gets no reply."
             + WRITE_TIMEOUT
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     "session.login_state": {
         "description": (
-            "Read StartupState."
+            "Read StartupState and disconnected."
+            " disconnected is true when the viewer is disconnected."
             " After a mid-session logout, StartupState can stay STATE_STARTED."
             " Read notification.list for the logged-out alert."
             + READ_TIMEOUT
@@ -828,6 +843,10 @@ TOOLS = {
         },
     },
 }
+
+for _name, _details in TOOLS.items():
+    if _name not in OMIT_DISCONNECT_REJECT:
+        _details["description"] = _details["description"] + DISCONNECTED_REJECT
 
 
 class UnknownOutcome(Exception):

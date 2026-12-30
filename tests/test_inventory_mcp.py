@@ -473,6 +473,38 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
             mapped = map_viewer_reply({"result": status})
             self.assertEqual(status, mapped["result"])
 
+    def test_login_state_description_names_disconnected(self):
+        description = TOOLS["session.login_state"]["description"]
+        self.assertIn("disconnected", description)
+        self.assertNotIn("this call returns rejected", description)
+
+    def test_disallowed_tool_descriptions_name_disconnect_reject(self):
+        for name in (
+            "inventory.get_root",
+            "session.wait_ready",
+            "session.get_rlv_live",
+            "session.set_autorespond",
+        ):
+            with self.subTest(name=name):
+                self.assertIn("viewer is disconnected", TOOLS[name]["description"])
+                self.assertIn("disconnected true", TOOLS[name]["description"])
+
+    def test_allowed_tool_descriptions_omit_disconnect_reject(self):
+        for name in (
+            "session.get_rlv_saved",
+            "notification.list",
+            "notification.respond",
+            "session.quit",
+            "session.continue_quit",
+        ):
+            with self.subTest(name=name):
+                self.assertNotIn("viewer is disconnected", TOOLS[name]["description"])
+
+    def test_login_description_omits_disconnect_reject(self):
+        description = TOOLS["session.login"]["description"]
+        self.assertNotIn("viewer is disconnected", description)
+        self.assertIn("this call gets no reply", description)
+
     def test_map_viewer_reply_adds_inspect_messages(self):
         paste = map_viewer_reply({"result": "completed_partial", "folder_id": "a"})
         self.assertEqual(PASTE_PARTIAL_MESSAGE, paste["message"])
@@ -712,6 +744,27 @@ class TestInventoryMCP(unittest.IsolatedAsyncioTestCase):
             {"uuid": CONTINUATION_ID, "response": {"Quit": True}},
         )
         self.assertEqual("prompt owned by quit", refused.structured_content["reason"])
+
+    async def test_disconnected_reject_passes_through(self):
+        server = _ready_server()
+        reply = {
+            "result": "rejected",
+            "reason": "viewer is disconnected",
+            "disconnected": True,
+        }
+        server._inventory.get_root.return_value = reply
+        result = await server.invoke_tool("inventory.get_root", {})
+        self.assertEqual(reply, result.structured_content)
+        self.assertEqual(False, result.is_error)
+
+        server._startup.get_startup_state.return_value = {
+            "result": "completed",
+            "startup_state": "STATE_STARTED",
+            "disconnected": True,
+        }
+        state = await server.invoke_tool("session.login_state", {})
+        self.assertEqual(True, state.structured_content["disconnected"])
+        self.assertEqual("STATE_STARTED", state.structured_content["startup_state"])
 
     async def test_wait_ready_rejects_bad_timeout(self):
         server = _ready_server()
